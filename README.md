@@ -204,8 +204,8 @@ modified `sync.py` offered as a service is still offered to the people who use i
 
 | path | what it is |
 |---|---|
-| `sync.py` | the whole program: arguments, the plan, the passes, the dialogs, `rsync` |
+| `sync.py` | the whole program in one file. For daily usage you need nothing else in this repository |
 | `LICENSE` | AGPL-3.0, the canonical text |
 | `tests/` | `support.py` (fixtures, runner, mutant helper) and `test_plan`, `test_guards`, `test_safety`, `test_step`, `test_rcfile`, `test_inventory`, `test_moves` |
 | `ruff.toml` | the two lint settings above |
-| `tmp/` | scratch, always inside the project; empty is the normal state |
+| `tmp/` | the suite's scratch — `tmp/case-*`, created and removed by the tests; not in the repository, and `sync.py` never writes there |
