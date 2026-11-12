@@ -36,14 +36,18 @@ class MoveCase(SyncCase):
     """Both sides in sync, a real run to save the memory, then the user's `mv`, then a Plan."""
 
     def remember(self):
-        """A real run on an up-to-date pair: asks, is answered yes, and saves both sides' memory.
+        """A real run on an up-to-date pair, with the memory it owes us: `-u` saves both sides.
+
+        `-u` and not the idle question, because two of these fixtures call the helper twice and the
+        second call has a memory already -- an idle run with a memory says `done` and writes nothing,
+        which is the whole point of the daily check. `-u` means "save" whatever the pair looks like.
 
         That run also advances ``starttime``, which is what makes the old file a deletion candidate
         afterwards -- a rename read as two deletions only bites for files older than the clock, so the
         fixture must not skip it.
         """
         self.write_rc()
-        res = self.run_sync(dryrun=False, answers="y\n")
+        res = self.run_sync(dryrun=False, answers="", extra=("-u",))
         self.assertEqual(0, res.rc, res.out)
         self.assertTrue(res.has("saving inventories"), f"no memory, no witness:\n{res.out}")
 
@@ -1009,7 +1013,7 @@ class TestShowSpeaksMoves(MoveCase):
         self.add(2, "a/stale.txt", b"gone", when=OLD)  # both trees, so both memories can witness it
         self.write_rc()
         self.assertTrue(
-            self.run_sync(dryrun=False, answers="y\n").has("saving inventories"),
+            self.run_sync(dryrun=False, answers="", extra=("-u",)).has("saving inventories"),
             "the pair must be in memory before anything moves",
         )
         self.move_on_side(2, self.LONG, self.LONG_TO)
@@ -2263,7 +2267,7 @@ class TestTheMemoryDeniesTheDeletion(MoveCase):
         res = self.run_sync(dryrun=False, answers="r\n")
         self.assertEqual(0, res.rc, res.out)
         self.assertIn(self.BACKUP, self.files(2), "the copy landed on the peer")
-        again = self.run_sync(dryrun=False, answers="y\n")
+        again = self.run_sync(dryrun=False, answers="")  # no keyboard: it must not need one
         self.assertTrue(again.idle(), f"and the next run agrees nothing is owed:\n{again.out}")
 
     def test_an_extract_of_old_files_is_three_additions_not_three_deletions(self):
@@ -2549,7 +2553,7 @@ class TestAnsweringExchangeOnAMove(MoveCase):
         self.assertEqual(
             ["fa/x.txt"], self.files(2), f"the answer was exchange, not yes:\n{res.out}"
         )  # else this is `y` in disguise
-        again = self.run_sync(dryrun=False, answers="y\n")
+        again = self.run_sync(dryrun=False, answers="")  # no keyboard: it must not need one
         self.assertTrue(again.idle(), f"an exchange leaves nothing owed:\n{again.out}")
 
     def test_the_map_is_emptied_and_no_other_list_is_refilled(self):

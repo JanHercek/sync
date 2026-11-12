@@ -21,7 +21,7 @@ Copy `sync.py` anywhere.
 
 ```console
 $ ./sync.py -V
-=sync.py:8.1.3 python:3.14.4 rsync:3.4.1pv32
+=sync.py:8.1.5 python:3.14.4 rsync:3.4.1pv32
 ```
 
 ## Quick start
@@ -31,21 +31,26 @@ same, in prose, with what each flag costs.
 
 ```console
 $ ./sync.py -s myp ~/project/ ~/nas/project/
-sync.py:8.1.3 python:3.14.4 rsync:3.4.1pv32
+sync.py:8.1.5 python:3.14.4 rsync:3.4.1pv32
 =plan[myp]
-=rdy 0.114, 0 files, update inventory? (yes,no)  saving inventories..
-=done 0.104
+=rdy 0.101, 0 files
+ first run: update inventory? (yes,no)  saving inventories..
+=done 0.097
 ```
 
-A pair that already agrees owes nothing, and this is the run that gives it a memory: answer `y` and
-both sides are remembered, `n` and nothing is written at all — which is how you use `-d` to *prove*
-nothing changed without the program then writing that proof away. Later, the section name is enough:
+A pair that already agrees owes nothing, and a section that has never been remembered is asked first:
+the memory is what makes a later rename a move rather than a delete plus an add, and this is the run
+that can get one. Answer `y` and both sides are remembered, `n` and nothing is written at all; `-u`
+answers on the command line, without a question. Once the memory exists the question never comes
+again — an idle run prints `=rdy … , 0 files`, says `done` and leaves, waiting on no keyboard, which
+is what makes it the way to ask "are we in sync?". Later, the section name is enough:
 
 ```console
 $ ./sync.py -s myp
-sync.py:8.1.3 python:3.14.4 rsync:3.4.1pv32
+sync.py:8.1.5 python:3.14.4 rsync:3.4.1pv32
 =plan[myp]
-=rdy 0.114, 0 files, update inventory? (yes,no) =done 0.115
+=rdy 0.107, 0 files
+done
 ```
 
 `-d` plans and changes nothing. Read the plan before you answer `run`; `-d` costs one listing of both
@@ -65,13 +70,14 @@ Two listings (each one `rsync --recursive`), the two remembered snapshots of the
 
 `show()` prints the plan in the order `realize()` performs it: **move, update, add, delete** — a copy
 lands before anything is deleted. The run frame is `=plan` … `=rdy` … `=done`, which is what a script
-around it greps.
+around it greps. A run that did no work greps differently: it has no working time to report, so after
+`=rdy … , 0 files` it prints a bare `done` and leaves.
 
 ## Moves
 
 ```console
 $ ./sync.py -d -s myp
-sync.py:8.1.3 python:3.14.4 rsync:3.4.1pv32
+sync.py:8.1.5 python:3.14.4 rsync:3.4.1pv32
 =plan[myp]
  move 1 files in ~/project/
  from: docs/note.txt
@@ -107,7 +113,7 @@ local holds the bytes to copy.
 | where | answers |
 |---|---|
 | at the plan | `run` · `step` file by file · `quit` |
-| at the idle exit | `yes` remember both sides · `no` write nothing |
+| at the first run of a section | `yes` remember both sides · `no` write nothing — and `-u` answers either way, from the command line |
 | at a pass | `yes` · `no` · `info` list the names · `step` · `quit`, plus the pass's own: `purge` (add), `exchange` (update), `copy` (delete), `revert` **and** `exchange` (move) |
 | at a file | `yes` · `no` · `quit`, plus the same pass answers |
 
@@ -130,7 +136,8 @@ memory intact and its own temp file behind.
 
 ## Flags
 
-`-d` plan only · `-v` also name the inventory it read · `-s NAME` project section · `-r FILE` /
+`-d` plan only · `-u` remember both sides without being asked, on an idle run as on one that worked ·
+`-v` also name the inventory it read · `-s NAME` project section · `-r FILE` /
 `-i FILE` rcfile and memory (a single space resets a saved name to its default) · `-p FILE` rsync
 password file · `-n N` cap how many names are listed · `-t` stop stamping a file copied instead of
 deleted · `-c` no colours · `-V` versions.
@@ -143,7 +150,7 @@ deleted · `-c` no colours · `-V` versions.
 
   ```console
   $ ./sync.py -d -s myp
-  sync.py:8.1.3 python:3.14.4 rsync:3.4.1pv32
+  sync.py:8.1.5 python:3.14.4 rsync:3.4.1pv32
   =plan[myp]
    delete 1 files from ~/project/
     docs/note.txt
@@ -159,8 +166,9 @@ deleted · `-c` no colours · `-V` versions.
   A name `rsync` could not print (some byte in it) is dropped and reported too: a plan that cannot name
   a file must not act on one.
 - **The first run never deletes.** A new section starts at `starttime = 0001-01-01`, so nothing is old
-  enough to be a deletion; the first run only copies. That is also why it must be answered `y` at the
-  idle question, or run with `-u`, if you want moves recognized afterwards.
+  enough to be a deletion; the first run only copies. That is also why the first run of a section is
+  asked whether to remember both trees, and why a plain `n` there — or a check run that never got a
+  memory — leaves the next `mv` a delete plus an add. Answer `y`, or run with `-u`, once.
 - **Conflicts are shown, not resolved.** A file both sides changed carries `* ` and is taken from
   whichever side is newer; `exchange` at that pass takes the other side instead.
 - `rsync` exit 24 (a file vanished during the transfer) counts as success; a `--files-from` temp file
@@ -179,7 +187,7 @@ the two memories, and hands `rsync` a `--files-from` list per pass. Measured on 
 
 ```console
 $ python3 -B -m unittest discover -s tests -t .
-Ran 288 tests in 98.300s
+Ran 291 tests in 100.392s
 
 OK
 $ ruff check .

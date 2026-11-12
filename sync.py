@@ -20,7 +20,7 @@ from configparser import ConfigParser, Error as ConfigError
 from datetime import datetime, timedelta
 from itertools import islice
 
-VERSION = "8.1.3"
+VERSION = "8.1.5"
 MIN_PYTHON = (3, 10)  # The oldest interpreter this program is expected to run on.
 # It is set by the file's own syntax (match, Twhat)
 #
@@ -1334,13 +1334,19 @@ def main() -> None:  # too complex
             print(msg)
             _print_done(args)
             sys.exit()
-        # an idle run is where a pair that already agrees gets its memory; -u answers for the
-        # user, and "no" writes neither inventory nor clock
-        save = args.updateinventory or dialog(msg + ", update inventory?", "yes,no") == "y"
-        if save:
+        # an idle run says done and leaves. Only a run holding no memory is asked, because the
+        # memory is what makes a rename a move and this is the one run that can get one; -u answers
+        # for the user, and `or` short-circuits before the dialog is reached -- no keyboard needed.
+        print(msg)
+        no_memory = not plan.inventory1 and not plan.inventory2
+        if args.updateinventory or (
+            no_memory and dialog(" first run: update inventory?", "yes,no") == "y"
+        ):
             args.startworktime = datetime.now()
             _save_state(args, plan)
-        _print_done(args)
+            _print_done(args)
+        else:
+            print("done")  # nothing to do, no need to show working time
         sys.exit()
     else:
         match dialog(msg, "run,step,quit"):
