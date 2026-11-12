@@ -30,9 +30,9 @@ $ ./sync.py -V
 same, in prose, with what each flag costs.
 
 ```console
-$ ./sync.py ~/project/ ~/nas/project/
+$ ./sync.py -s myp ~/project/ ~/nas/project/
 sync.py:8.1.3 python:3.14.4 rsync:3.4.1pv32
-=plan[.default]
+=plan[myp]
 =rdy 0.114, 0 files, update inventory? (yes,no)  saving inventories..
 =done 0.104
 ```
@@ -44,7 +44,7 @@ nothing changed without the program then writing that proof away. Later, the sec
 ```console
 $ ./sync.py -s myp
 sync.py:8.1.3 python:3.14.4 rsync:3.4.1pv32
-=plan[.default]
+=plan[myp]
 =rdy 0.114, 0 files, update inventory? (yes,no) =done 0.115
 ```
 
@@ -72,7 +72,7 @@ around it greps.
 ```console
 $ ./sync.py -d -s myp
 sync.py:8.1.3 python:3.14.4 rsync:3.4.1pv32
-=plan[.default]
+=plan[myp]
  move 1 files in ~/project/
  from: docs/note.txt
    to: docs/renamed.txt
@@ -144,7 +144,7 @@ deleted · `-c` no colours · `-V` versions.
   ```console
   $ ./sync.py -d -s myp
   sync.py:8.1.3 python:3.14.4 rsync:3.4.1pv32
-  =plan[.default]
+  =plan[myp]
    delete 1 files from ~/project/
     docs/note.txt
    delete 1 files from ~/nas/project/
