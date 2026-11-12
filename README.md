@@ -15,8 +15,9 @@ all my machines, and some are paid. One file, no install, no account, free.
 
 ## Needs
 
-`python3` 3.10 or above (below the floor the program says so and leaves), `rsync` on `PATH`. Output is
-coloured when `colorama` happens to be installed, plain when it is not. Copy `sync.py` anywhere.
+`python3` 3.10 or above (below the floor the program says so and leaves), `rsync` on `PATH`. Colour
+comes from `colorama` when it is installed — on a pipe too, so pass `-c` when output goes into a file.
+Copy `sync.py` anywhere.
 
 ```console
 $ ./sync.py -V
@@ -24,6 +25,9 @@ $ ./sync.py -V
 ```
 
 ## Quick start
+
+`-h` prints every flag with a line each, plus examples and the keys at the prompts. This file is the
+same, in prose, with what each flag costs.
 
 ```console
 $ ./sync.py ~/project/ ~/nas/project/
@@ -129,7 +133,7 @@ memory intact and its own temp file behind.
 `-d` plan only · `-v` also name the inventory it read · `-s NAME` project section · `-r FILE` /
 `-i FILE` rcfile and memory (a single space resets a saved name to its default) · `-p FILE` rsync
 password file · `-n N` cap how many names are listed · `-t` stop stamping a file copied instead of
-deleted · `-c` no colours · `-V` versions. Full text: `./sync.py --help`.
+deleted · `-c` no colours · `-V` versions.
 
 ## Sharp edges
 
