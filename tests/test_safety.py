@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) Jan Hercek
-"""Safety-critical behaviour: dry run must not touch files, and the rcfile clock must move
+"""Safety-critical behavior: dry run must not touch files, and the rcfile clock must move
 only on a real run: a run that saved state it had not earned was exactly this bug, and a dry run
 writes nothing."""
 

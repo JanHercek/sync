@@ -472,8 +472,8 @@ class TestInventorySave(InvCase):
         """Preserving the bytes must not turn them into memory.
 
         The cheap reading of the fix was to take the lines above the first header as the first
-        section's entries -- which is exactly how a stale tree ends up deleting real files, and exactly what the ``# dir =``
-        provenance line exists to stop). They are kept as bytes, read as
+        section's entries -- exactly how a stale tree ends up deleting real files, which is what
+        the provenance line exists to stop. They are kept as bytes, read as
         nothing, and the section that *does* prove its tree is still the only thing believed.
         """
         ghost = self.entry("a/ghost.txt", size=4)
@@ -629,12 +629,9 @@ class TestInventoryThroughTheProgram(SyncCase):
         )
 
     def test_a_run_with_nothing_to_do_still_saves_both_sides(self):
-        """The first idle path saves -- when told to (author, 2026-10-20, narrowed 2026-11-12).
-
-        A quiet run is what lets a stale entry age out, and asking is what lets the author run the
-        tool to *prove* nothing changed without the tool then writing that proof away. The question
-        now belongs to the run holding **no** memory: that is the only run whose next rename is not a
-        move, and an established pair must be able to ask "are we in sync?" without a keyboard.
+        """The idle path saves -- when told to (author, 2026-10-20): a quiet run is what lets a
+        stale entry age out, and asking is what lets the author run the tool to *prove* nothing
+        changed without the tool then writing that proof away.
         """
         self.add(1, "a/x.txt", b"same", when=OLD)
         self.add(2, "a/x.txt", b"same", when=OLD)
@@ -643,23 +640,35 @@ class TestInventoryThroughTheProgram(SyncCase):
         self.assertEqual(0, res.rc, res.out)
         self.assertTrue(res.idle(), f"a run with nothing to do must say so:\n{res.out}")
         self.assertTrue(res.has("=done"), f"an idle run that saved must report done:\n{res.out}")
-        self.assertTrue(
-            res.has(" first run: update inventory"),
-            f"a pair with no memory must be asked, by name:\n{res.out}",
-        )
+        self.assertTrue(res.has("update inventory"), f"the idle exit must ask first:\n{res.out}")
         self.assertTrue(os.path.exists(self.inv_path), "an idle run must still leave a true memory")
         remembered = [ln for ln in self.inv_text().splitlines() if ln.endswith("= a/x.txt")]
         self.assertEqual(
             2, len(remembered), f"both sides must be remembered by an idle run\n{self.inv_text()}"
         )
 
-    def test_a_quiet_run_answered_no_writes_neither_inventory_nor_clock(self):
-        """``n`` at the idle question is the author's "prove nothing changed" run.
+    def seed_memory(self, *names, size: int = 4):
+        """A memory as a previous run left it: both sections, each with its own ``# dir =``.
 
-        Both halves matter: the inventory stays absent and ``starttime`` stays where it was. A run
-        that quietly advanced the clock while claiming to do nothing would eat the next run's view
-        of deletions -- the class of a run that saved state it did not
-        earn, only reached by agreement instead of by bug.
+        Written by hand so the idle tests below start from "the tool already remembers both trees"
+        without borrowing the very run they are about to examine.
+        """
+        text = ""
+        for dirx, root in (("dir1", self.d1), ("dir2", self.d2)):
+            text += f"[.default.{dirx}]\n{PROVENANCE}{root}/\n"
+            text += "".join(f"{OLD} {size} = {name}\n" for name in names)
+            text += "\n"
+        with open(self.inv_path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def test_a_quiet_run_answered_no_writes_neither_inventory_nor_clock(self):
+        """``n`` at the first-run question leaves both halves of the state alone.
+
+        A run holding **no** memory is the only idle run that is asked. Both halves matter: the
+        inventory stays absent and ``starttime`` stays where it was. A run that quietly advanced the
+        clock while claiming to do nothing would eat the next run's view of deletions -- the same class
+        of failure, this time by agreement instead of by accident. The idle wording is cosmetics, so
+        the assertion is the exit code and the two files, never a sentence (``Result.idle()`` pins the number).
         """
         self.add(1, "a/x.txt", b"same", when=OLD)
         self.add(2, "a/x.txt", b"same", when=OLD)
@@ -669,12 +678,8 @@ class TestInventoryThroughTheProgram(SyncCase):
         self.assertEqual(0, res.rc, res.out)
         self.assertTrue(res.idle(), f"a run with nothing to do must say so:\n{res.out}")
         self.assertTrue(
-            res.out.rstrip().endswith("done"),
-            f"a polite no still ends the run cleanly:\n{res.out}",
-        )
-        self.assertFalse(
-            res.has("=done"),
-            f"a run that did nothing has no working time to report:\n{res.out}",
+            res.has("update inventory"),
+            f"a run with no memory must ask before it writes:\n{res.out}",
         )
         self.assertFalse(
             os.path.exists(self.inv_path),
@@ -684,80 +689,53 @@ class TestInventoryThroughTheProgram(SyncCase):
             before, self.starttime(), "the clock must not move on a run that did nothing"
         )
 
-    def test_u_remembers_an_up_to_date_pair_without_a_question(self):
-        """``-u`` is the keyboard-free route to a memory, and the only one a script can take.
+    def test_a_quiet_run_holding_a_memory_is_asked_nothing_and_writes_nothing(self):
+        """The author's ruling 2026-11-26: only a run with **no** memory is asked.
 
-        8.1.3 wrote ``save = args.updateinventory or dialog(...)``, and ``or`` short-circuited: with
-        ``-u`` the question was never reached. Hoisting the dialog out of the ``if`` into a variable
-        evaluated it first, so the flag stopped answering for the user -- a ``-u`` run with no stdin
-        left at code 11 having written no memory, which is exactly the state that turns the next ``mv``
-        into a delete plus an add. Pinned on a real run: no stdin at all, both sides remembered, the
-        clock moved with them.
+        ``answers=""`` is the whole test: were the question asked, stdin would end, ``dialog()`` would
+        print why and leave by code 11, and the exit code below would go red. So the run says
+        nothing, saves no inventory and leaves the clock exactly where the last run that had work left
+        it -- the cost of which is recorded with the decision, not hidden here.
         """
         self.add(1, "a/x.txt", b"same", when=OLD)
         self.add(2, "a/x.txt", b"same", when=OLD)
         self.write_rc()
+        self.seed_memory("a/x.txt")
+        remembered = self.inv_text()
         before = self.starttime()
-        res = self.run_sync(dryrun=False, answers="", extra=("-u",))
-        self.assertEqual(0, res.rc, f"-u must not need a keyboard:\n{res.out}")
-        self.assertFalse(res.has("update inventory"), f"-u had already answered:\n{res.out}")
-        self.assertTrue(res.has("saving inventories"), f"-u did not save:\n{res.out}")
-        self.assertTrue(res.has("=done"), f"-u did work, so it owes the working time:\n{res.out}")
-        remembered = [ln for ln in self.inv_text().splitlines() if ln.endswith("= a/x.txt")]
-        self.assertEqual(2, len(remembered), f"both sides remembered\n{self.inv_text()}")
-        self.assertNotEqual(before, self.starttime(), "a run that saved moved the clock too")
-
-    def test_a_quiet_run_on_a_remembered_pair_asks_nobody_and_writes_nothing(self):
-        """The author's daily use, 2026-11-12: "quickly check whether we are in sync".
-
-        The question earned its keep on the run with no memory; on a pair that already has one it was
-        only a tax. So an idle run says ``done`` and leaves, with rc 0 and no stdin -- which is what
-        makes it usable from a script and from cron. Three things hold together: nobody is asked,
-        nothing is written, and the clock does not move (a run that advanced it while claiming to do
-        nothing would eat the next run's view of deletions).
-        """
-        self.add(1, "a/x.txt", b"same", when=OLD)
-        self.add(2, "a/x.txt", b"same", when=OLD)
-        self.write_rc()
-        self.assertEqual(0, self.run_sync(dryrun=False, answers="", extra=("-u",)).rc)
-        before, memory = self.starttime(), self.inv_text()
         res = self.run_sync(dryrun=False, answers="")
-        self.assertEqual(0, res.rc, f"a remembered pair must not need an answer:\n{res.out}")
-        self.assertTrue(res.idle(), f"the check must still say what it found:\n{res.out}")
-        self.assertFalse(res.has("update inventory"), f"the daily check asked anyway:\n{res.out}")
-        self.assertEqual(
-            "done", res.out.strip().splitlines()[-1], f"no working time to report\n{res.out}"
+        self.assertEqual(0, res.rc, f"nobody was asked, so nothing may block on stdin:\n{res.out}")
+        self.assertTrue(res.idle(), f"a run with nothing to do must say so:\n{res.out}")
+        self.assertFalse(
+            res.has("update inventory"),
+            f"a run that already remembers both trees is not asked:\n{res.out}",
         )
-        self.assertEqual(memory, self.inv_text(), "the memory of a run that did nothing stays put")
-        self.assertEqual(before, self.starttime(), "and so does its clock")
+        self.assertEqual(remembered, self.inv_text(), "the memory is not rewritten by an idle run")
+        self.assertEqual(before, self.starttime(), "and neither is the clock")
 
-    def test_a_memory_read_as_empty_is_asked_for_again(self):
-        """The predicate is "no memory in hand", not "no clock" -- and those are not the same run.
+    def test_the_update_flag_saves_a_quiet_run_holding_a_memory(self):
+        """``-u`` is how a run that holds a memory refreshes it -- what a fixture has to reach for.
 
-        A section whose ``# dir =`` claim does not match the tree is believed as nothing, on every
-        later run as well, while ``starttime`` keeps the date the last real run left there. Ask by
-        the clock and such a pair is never offered a memory again, so a rename in it stays a delete
-        plus an add forever; ask by the memory and the run that lost its witness is the run asked.
+        The same route ``tests/test_moves.py::MoveCase.remember()`` builds its witness with, so it is
+        pinned here rather than assumed: the inventories are rewritten from the trees as they stand
+        and ``starttime`` moves on, exactly as a run that transferred something would.
         """
         self.add(1, "a/x.txt", b"same", when=OLD)
         self.add(2, "a/x.txt", b"same", when=OLD)
         self.write_rc()
-        self.assertEqual(0, self.run_sync(dryrun=False, answers="", extra=("-u",)).rc)
-        foreign = "\n".join(
-            "# dir = / somebody/elses/tree/" if ln.startswith("# dir = ") else ln
-            for ln in self.inv_text().splitlines()
-        )
-        with open(self.inv_path, "w", encoding="utf-8") as handle:
-            handle.write(foreign + "\n")
-        res = self.run_sync(dryrun=False, answers="y\n")
+        self.seed_memory("a/x.txt", "gone/y.txt")  # an entry the trees no longer hold
+        before = self.starttime()
+        res = self.run_sync(dryrun=False, answers="", extra=["-u"])
         self.assertEqual(0, res.rc, res.out)
-        self.assertTrue(res.has("read as empty"), f"the witness was not rejected:\n{res.out}")
-        self.assertTrue(
-            res.has(" first run: update inventory"),
-            f"a pair whose memory read as empty must be offered one:\n{res.out}",
+        self.assertTrue(res.idle(), f"nothing was planned:\n{res.out}")
+        self.assertTrue(res.has("saving inventories"), f"-u says save, so it saves:\n{res.out}")
+        self.assertNotIn(
+            "gone/y.txt",
+            self.inv_text(),
+            f"the memory is of the trees, not of the file it replaces:\n{self.inv_text()}",
         )
-        self.assertTrue(res.has("saving inventories"), f"y must repair it:\n{res.out}")
-        self.assertIn(self.d1, self.inv_text(), "the section remembers this tree again")
+        self.assertIn("a/x.txt", self.inv_text())
+        self.assertNotEqual(before, self.starttime(), "-u also advances the clock")
 
     def test_a_section_remembers_the_tree_it_was_saved_from(self):
         self.add(

@@ -110,26 +110,52 @@ class Result:
     def names(self, kind: str, side: int) -> list[str]:
         return sorted(self.plan().get((kind, side), []))
 
-    def moves(self, side: int) -> list[tuple[str, str]]:
-        """The ``move`` block as ``(from, to)`` pairs, in printed order.
+    _MOVE_LINE = re.compile(r"^(?P<mark>~\s*)?(?P<label>from|to):\s*(?P<name>.+)$")
 
-        A move prints its two names on two labelled lines, which ``names()`` cannot express --
-        and must not: sorting a move block would interleave the halves of different pairs. The labels
-        are the author's cosmetics, so they are cut here and never asserted: the *shape* is what
-        a test pins -- one pair per two lines, from before to, and an odd block is a bug, not a typo.
+    def _move_lines(self, side: int) -> list[tuple[str, str, bool]]:
+        """The ``move`` block as ``(label, name, marked)`` triples, in printed order.
+
+        The marker says "date and size only -- this pair was guessed", and where on the line it
+        sits is the author's cosmetics like the labels are: it is read wherever it is and never
+        asserted as text.
         """
-        lines = [
-            re.sub(r"^(from|to):\s*", "", ln)
-            for ln in self.plan().get(("move", side), [])
-            if ln != "..."
-        ]  # the -n tail belongs to the cap, not to any pair
-        # a ` ~` on the new name says "date and size only" -- the reviewer's cue, cut like the labels
-        lines = [ln.removesuffix(" ~") for ln in lines]
+        out: list[tuple[str, str, bool]] = []
+        for line in self.plan().get(("move", side), []):
+            if line == "...":  # the -n tail belongs to the cap, not to any pair
+                continue
+            hit = self._MOVE_LINE.match(line)
+            if hit is None:
+                # a move is a pair, so every line of its block is a labeled half of one: an
+                # unlabeled line here is the printer having lost one name of the pair
+                raise AssertionError(f"a move block line is neither from: nor to: {line!r}")
+            out.append((hit["label"], hit["name"].strip(), hit["mark"] is not None))
+        return out
+
+    def _move_pairs(self, side: int) -> list[tuple[tuple[str, str, bool], tuple[str, str, bool]]]:
+        lines = self._move_lines(side)
         if len(lines) % 2:
             raise AssertionError(
                 f"move block has an odd number of lines, a pair is missing: {lines}"
             )
         return [(lines[i], lines[i + 1]) for i in range(0, len(lines), 2)]
+
+    def moves(self, side: int) -> list[tuple[str, str]]:
+        """The ``move`` block as ``(from, to)`` pairs, in printed order.
+
+        A move prints its two names on two labeled lines, which ``names()`` cannot express --
+        and must not: sorting a move block would interleave the halves of different pairs. The labels
+        are the author's cosmetics, so they are cut here and never asserted: the *shape* is what
+        a test pins -- one pair per two lines, from before to, and an odd block is a bug, not a typo.
+        """
+        return [(frm[1], to[1]) for frm, to in self._move_pairs(side)]
+
+    def marked(self, side: int) -> set[str]:
+        """The new names of the pairs the plan printed as guessed.
+
+        A test asks this instead of matching a character: what must stay true is *which* line wears
+        the cue -- the one naming the new name, because that is the half nobody witnessed.
+        """
+        return {to[1] for _frm, to in self._move_pairs(side) if to[2]}
 
 
 class SyncCase(unittest.TestCase):

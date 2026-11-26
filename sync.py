@@ -16,11 +16,12 @@ import sys
 import tempfile
 import typing as t
 from argparse import ArgumentParser, RawDescriptionHelpFormatter
-from configparser import ConfigParser, Error as ConfigError
+from configparser import ConfigParser
+from configparser import Error as ConfigError
 from datetime import datetime, timedelta
 from itertools import islice
 
-VERSION = "8.1.5"
+VERSION = "8.2.0"
 MIN_PYTHON = (3, 10)  # The oldest interpreter this program is expected to run on.
 # It is set by the file's own syntax (match, Twhat)
 #
@@ -31,6 +32,7 @@ BEGIN_OF_TIME = "0001-01-01 00:00:00"
 STAMP_SHAPE = "9999-99-99 99:99:99"
 ENTRY_FIELDS = 3  # date, time, size: everything before the " = " of an inventory entry
 JUST_THE_PAIR = 2  # a move's fingerprint may sit on its old name and its new one, on nobody else
+MIN_REWRITE = 2  # moved names that must agree on one <old folder> -> <new folder> to believe it
 PROVENANCE = "# dir = "  #  The line that says which tree a invfile section remembers.
 
 Tstamp = tuple[str, int]  # (last changed "YYYY-MM-DD HH:MM:SS", size in bytes)
@@ -143,14 +145,12 @@ def make_parser() -> ArgumentParser:
         file is taken as the last copy for propagation.
 
         Conflicting files (changed on both sides after last sync) are marked with an \
-        asterisk (*).
+        asterisk (*). A move whose folder and file name both changed rests on date and \
+        size alone is marked with a tilde (~).
 
         A rename on one side is recognized as a move (printed in cyan, old name then new) and \
         renamed on the other, provided the inventory (see -i) still remembers the old name on \
         both sides; without that memory the pair stays a delete plus an add.
-        A move whose folder and file name both changed rests on date and size alone: its new name \
-        is printed with a tilde (~).
-        At a prompt: s = work file by file, r = call a move back to delete plus add, e = swap sides.
 
         The program requires the rsync command.
         The program runs only on Python {python_floor()} or above.
@@ -506,6 +506,21 @@ class Plan:
         # list where the user answers copy or no, and no new name may reach them as a move
         # destination that size alone connects -- that pass carries no stamp and no witness
         self._reclassify_denied_deletions()
+        # sorted once, here: the plan the user reads is the plan the run performs, so show(), step
+        # mode and the --files-from file must all agree on one order, stable across runs
+        for names in (
+            self.addto1,
+            self.addto2,
+            self.delon1,
+            self.delon2,
+            self.updon1,
+            self.updon2,
+            self.movon1,
+            self.movon2,
+        ):
+            ordered = sorted(names.items())
+            names.clear()
+            names.update(ordered)
 
     def _reclassify_denied_deletions(self) -> None:
         """A deletion the peer's memory denies is not one: the file is new on this side."""
@@ -816,13 +831,42 @@ class Plan:
             file_from
         ) != os.path.basename(file_to)
 
+    @staticmethod
+    def _rewrite(file_from: str, file_to: str) -> tuple[str, str] | None:
+        """The <old folder> -> <new folder> that would carry `file_from` to `file_to`, or None."""
+        old, new = file_from.split("/"), file_to.split("/")
+        if len(old) != len(new):  # a name that also changed depth is not under a renamed folder
+            return None
+        where = -1
+        for index, (left, right) in enumerate(zip(old, new, strict=True)):
+            if left != right:
+                where = index
+                break
+        if where < 0:  # the same name on both sides: nothing was renamed
+            return None
+        if old[where + 1 :] != new[where + 1 :]:
+            return None  # the path below the folder changed: this rename did not carry this name
+        return "/".join(old[: where + 1]), "/".join(new[: where + 1])
+
+    @staticmethod
+    def _rewrite_support(watched: dict[str, list[str]]) -> dict[tuple[str, str], int]:
+        """How many old names each <old folder> -> <new folder> is witnessed by."""
+        support: dict[tuple[str, str], int] = {}
+        for file_from, candidates in watched.items():
+            for name in candidates:
+                rewrite = Plan._rewrite(file_from, name)
+                if rewrite is not None:
+                    support[rewrite] = support.get(rewrite, 0) + 1
+        return support
+
     def _moving_dirs(self, delon: Tfiles, delon_other: Tfiles) -> Tmoves:
         """Detection: renamed directories."""
         out: Tmoves = {}
         claims: dict[str, list[str]] = {}  # every old name that wants a given new one
-        by_key: dict[tuple[Tstamp, str], list[str]] = {}
+        by_key: dict[tuple[Tstamp, str], list[str]] = {}  # the cheap index; the path only splits it
         for file_to, stamp in sorted(delon_other.items()):
             by_key.setdefault((stamp, os.path.basename(file_to)), []).append(file_to)
+        watched: dict[str, list[str]] = {}  # every name both memories agree is the old one
         for file_from, stamp in sorted(delon.items()):
             if stamp[1] < 0:  # an unknown size is never evidence
                 continue
@@ -835,6 +879,19 @@ class Plan:
                 if name not in self.inventory1 and name not in self.inventory2
             ]
             self.seen_by_moves.update(candidates)
+            watched[file_from] = candidates
+        # the witness count is worth computing only when some bucket has more than one name in it
+        support: dict[tuple[str, str], int] | None = None
+        for file_from, candidates in watched.items():
+            if len(candidates) > 1:  # a basename cannot tell them apart; the path below it can
+                if support is None:
+                    support = self._rewrite_support(watched)
+                candidates = [
+                    name
+                    for name in candidates
+                    if (rewrite := self._rewrite(file_from, name)) is not None
+                    and support.get(rewrite, 0) >= MIN_REWRITE
+                ]
             if len(candidates) != 1:  # choosing between two is a deletion waiting to happen
                 continue
             out[file_from] = candidates[0]
@@ -894,7 +951,7 @@ class Plan:
             # one character says "date and size only", because that pair can be a coincidence and
             # the user, not the program, is the one who knows whether they moved the file
             print(" from:", file_from)
-            print("   to:", file_to + (" ~" if self._inferred(file_from, file_to) else ""))
+            print(f" {'~' if self._inferred(file_from, file_to) else ' '} to:", file_to)
         if len(moves) > self.args.nfiles:
             print("  ...")
 

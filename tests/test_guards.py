@@ -51,12 +51,12 @@ class TestGuard1EscapedNames(SyncCase):
         self.assertTrue(planned[0].startswith("a/bad"), planned[0])
         self.assertFalse(
             os.path.exists(os.path.join(self.d2, planned[0])),
-            "the point: the planned name is not a file on disk",
+            "the planned name is not a file on disk",
         )
 
 
 class TestGuard2MissingTarget(SyncCase):
-    """Defence in depth: a planned deletion whose file ``os.path.exists()`` cannot see.
+    """Defense in depth: a planned deletion whose file ``os.path.exists()`` cannot see.
 
     The dangling symlink that triggers it is already filtered by the link guard, so
     these cases remove that guard to reach the code path at all.

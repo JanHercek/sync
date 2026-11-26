@@ -11,17 +11,19 @@ old name at the same date and size. That is the reason the program exists.
 Written for one gap: bidirectional sync with move detection, at rsync speed, the same program on every
 machine I use — Linux, Android under Termux, Windows — needing nothing but `python3`, `rsync` and a
 terminal. Unison is not granular enough for this; the good sync programs are not the same program on
-all my machines, and some are paid. One file, no install, no account, free.
+all my machines, and some are paid.
+
+One file, no install, no account, free.
 
 ## Needs
 
-`python3` 3.10 or above (below the floor the program says so and leaves), `rsync` on `PATH`. Colour
+`python3` 3.10 or above (below the floor the program says so and leaves), `rsync` on `PATH`. Color
 comes from `colorama` when it is installed — on a pipe too, so pass `-c` when output goes into a file.
 Copy `sync.py` anywhere.
 
 ```console
 $ ./sync.py -V
-=sync.py:8.1.5 python:3.14.4 rsync:3.4.1pv32
+=sync.py:8.2.0 python:3.14.4 rsync:3.4.1pv32
 ```
 
 ## Quick start
@@ -31,7 +33,7 @@ same, in prose, with what each flag costs.
 
 ```console
 $ ./sync.py -s myp ~/project/ ~/nas/project/
-sync.py:8.1.5 python:3.14.4 rsync:3.4.1pv32
+sync.py:8.2.0 python:3.14.4 rsync:3.4.1pv32
 =plan[myp]
 =rdy 0.101, 0 files
  first run: update inventory? (yes,no)  saving inventories..
@@ -47,7 +49,7 @@ is what makes it the way to ask "are we in sync?". Later, the section name is en
 
 ```console
 $ ./sync.py -s myp
-sync.py:8.1.5 python:3.14.4 rsync:3.4.1pv32
+sync.py:8.2.0 python:3.14.4 rsync:3.4.1pv32
 =plan[myp]
 =rdy 0.107, 0 files
 done
@@ -69,7 +71,10 @@ Two listings (each one `rsync --recursive`), the two remembered snapshots of the
 | `delete` | it is on one side only and older than the last sync, and the other side's memory agrees it used to be there |
 
 `show()` prints the plan in the order `realize()` performs it: **move, update, add, delete** — a copy
-lands before anything is deleted. The run frame is `=plan` … `=rdy` … `=done`, which is what a script
+lands before anything is deleted. Inside every block the names are byte-sorted once, when the plan is
+made, so the plan you read, the plan `step` asks you about and the `--files-from` list `rsync` copies
+from are one list in one order — whatever order the two listings arrived in, and whatever the locale
+says about `Z` and `a`. The run frame is `=plan` … `=rdy` … `=done`, which is what a script
 around it greps. A run that did no work greps differently: it has no working time to report, so after
 `=rdy … , 0 files` it prints a bare `done` and leaves.
 
@@ -77,7 +82,7 @@ around it greps. A run that did no work greps differently: it has no working tim
 
 ```console
 $ ./sync.py -d -s myp
-sync.py:8.1.5 python:3.14.4 rsync:3.4.1pv32
+sync.py:8.2.0 python:3.14.4 rsync:3.4.1pv32
 =plan[myp]
  move 1 files in ~/project/
  from: docs/note.txt
@@ -98,8 +103,14 @@ sync.py:8.1.5 python:3.14.4 rsync:3.4.1pv32
 
 Three shapes are recognized: a **folder** renamed, a plain `mv old new` witnessed by both memories,
 and a file renamed inside its own folder, where the size is the evidence. A rename that changed the
-folder *and* the file name rests on date and size alone, and prints its new name with a ` ~` — that
-pair could be a coincidence, and you are the one who knows.
+folder *and* the file name rests on date and size alone, and prints its new name with a `~` in the
+marker column, ahead of the `to:` — that pair could be a coincidence, and you are the one who knows.
+
+Where the name cannot tell two candidates apart, the path *below* it can. After `mv orig orig2`,
+`orig/sub1/file.txt` and `orig/sub2/file.txt` are twins in every column a listing prints, and what
+separates them is that both answer to one `orig/ → orig2/`; two names agreeing on that rewrite is the
+witness. One name with a rival still in the way is a coin toss, and a coin toss is refused: the pair
+stays a delete plus an add, which is what the answers at the prompt are for.
 
 Two answers belong to a move alone: `revert` says it was never a move, and hands both names back to
 delete plus add; `exchange` says the plan chose the wrong tree, and renames your own new name back,
@@ -140,7 +151,7 @@ memory intact and its own temp file behind.
 `-v` also name the inventory it read · `-s NAME` project section · `-r FILE` /
 `-i FILE` rcfile and memory (a single space resets a saved name to its default) · `-p FILE` rsync
 password file · `-n N` cap how many names are listed · `-t` stop stamping a file copied instead of
-deleted · `-c` no colours · `-V` versions.
+deleted · `-c` no colors · `-V` versions.
 
 ## Sharp edges
 
@@ -150,7 +161,7 @@ deleted · `-c` no colours · `-V` versions.
 
   ```console
   $ ./sync.py -d -s myp
-  sync.py:8.1.5 python:3.14.4 rsync:3.4.1pv32
+  sync.py:8.2.0 python:3.14.4 rsync:3.4.1pv32
   =plan[myp]
    delete 1 files from ~/project/
     docs/note.txt
@@ -187,7 +198,7 @@ the two memories, and hands `rsync` a `--files-from` list per pass. Measured on 
 
 ```console
 $ python3 -B -m unittest discover -s tests -t .
-Ran 291 tests in 100.392s
+Ran 298 tests in 69.271s
 
 OK
 $ ruff check .

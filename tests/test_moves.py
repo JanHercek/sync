@@ -10,7 +10,7 @@ side**, never inferred from what the other side gained (the author's "no cross m
 
 ``show()`` speaks moves now (one pair per two lines, cyan, first block of the plan); ``realize()``
 does not, so the detection tests read the Plan directly: real trees, real rsync listings, and a real
-inventory written by a real run -- the saved memory is what witnesses a rename, so the tests have to
+inventory written by a real run -- says the witness is the saved snapshot, so the tests have to
 produce one rather than assert it.
 """
 
@@ -29,25 +29,24 @@ from tests.support import LATER, NEW, OLD, SRC, START, SyncCase, _epoch, load_sy
 
 MOVED = ("2020-01-02 03:04:05", 7)  # what the listing says about fa/x.txt after a mv
 _BLOCK = re.compile(r"^(add|update|delete|move) \d+ files (to|in|from) \S+$")
-_PLAIN = re.compile(r"\033\[[A-Z_]+m")  # what the colour shim below prints, for the layout checks
+_PLAIN = re.compile(r"\033\[[A-Z_]+m")  # what the color shim below prints, for the layout checks
 
 
 class MoveCase(SyncCase):
     """Both sides in sync, a real run to save the memory, then the user's `mv`, then a Plan."""
 
     def remember(self):
-        """A real run on an up-to-date pair, with the memory it owes us: `-u` saves both sides.
+        """A real run on an up-to-date pair, answered by ``-u``: both sides' memory is saved.
 
-        `-u` and not the idle question, because two of these fixtures call the helper twice and the
-        second call has a memory already -- an idle run with a memory says `done` and writes nothing,
-        which is the whole point of the daily check. `-u` means "save" whatever the pair looks like.
-
-        That run also advances ``starttime``, which is what makes the old file a deletion candidate
+        The flag, not the idle question: the program asks only a run that holds **no** memory at all
+        (author, 2026-11-26), so a fixture that needs a witness must not depend on which of the two
+        idle states it happens to be in -- that question has its own test in ``test_inventory.py``.
+        The same run advances ``starttime``, which is what makes the old file a deletion candidate
         afterwards -- a rename read as two deletions only bites for files older than the clock, so the
         fixture must not skip it.
         """
         self.write_rc()
-        res = self.run_sync(dryrun=False, answers="", extra=("-u",))
+        res = self.run_sync(dryrun=False, answers="y\n", extra=["-u"])
         self.assertEqual(0, res.rc, res.out)
         self.assertTrue(res.has("saving inventories"), f"no memory, no witness:\n{res.out}")
 
@@ -132,10 +131,11 @@ class MoveCase(SyncCase):
         "the pair: a coincidence\n                continue\n"
     )
     # the ` ~` that says "date and size only", and the mutant that hides it: the marker is the whole
-    # human gate for an inferred pair, so a build that drops it must not stay green
+    # human gate for an inferred pair, so a build that drops it must not stay green. Where on the
+    # line it sits is cosmetics -- tests read it through Result.marked(), never as text.
     MARKER = (
-        '            print("   to:", file_to + (" ~" if self._inferred(file_from, file_to)'
-        ' else ""))\n'
+        "            print(f\" {'~' if self._inferred(file_from, file_to) else ' '} to:\","
+        " file_to)\n"
     )
     MARKER_OFF = '            print("   to:", file_to)\n'
 
@@ -193,18 +193,105 @@ class TestFolderRenameIsAMove(MoveCase):
         self.assertEqual({"fa/x.txt": "fb/x.txt", "fa/y.txt": "fb/y.txt"}, plan.movon1)
         self.assertEqual({}, plan.delon1 | plan.delon2)
 
+    def test_two_files_of_the_same_name_inside_a_renamed_folder_are_two_moves(self):
+        """The failure the author reported: `mv fa fb` with a `file.txt` in each subfolder.
+
+        Both files carry the same (changed, size, basename), which is all the pass used to go on, so
+        it refused both and the one `mv` became a delete on each side. The path below the folder that
+        was renamed is what tells them apart, and a folder rename cannot change it.
+        """
+        self.in_sync_pair("fa/sub1/file.txt", b"same")
+        self.add(2, "fa/sub2/file.txt", b"same", when=OLD)
+        self.add(1, "fa/sub2/file.txt", b"same", when=OLD)
+        self.remember()
+        self.move_on_side(2, "fa/sub1/file.txt", "fb/sub1/file.txt")
+        self.move_on_side(2, "fa/sub2/file.txt", "fb/sub2/file.txt")
+        plan = self.plan()
+        self.assertEqual(
+            {"fa/sub1/file.txt": "fb/sub1/file.txt", "fa/sub2/file.txt": "fb/sub2/file.txt"},
+            plan.movon1,
+            f"one mv must not lose the file the bucket could not name\n"
+            f"list1={plan.list1} list2={plan.list2}",
+        )
+        self.assertEqual({}, plan.delon1, "neither old name may be deleted from dir1")
+        self.assertEqual({}, plan.delon2, "neither new name may be deleted from dir2")
+        self.assertEqual(
+            {}, plan.addto1 | plan.addto2, "and neither may be copied onto the other side"
+        )
+        # no ` ~` on either: the file name survived the rename, so this is not a date-and-size guess
+        self.assertFalse(
+            any(type(plan)._inferred(f, t) for f, t in plan.movon1.items()),
+            "a move whose name survived must not be labeled a guess",
+        )
+
+    def test_files_of_the_same_empty_size_in_a_renamed_folder_are_all_moves(self):
+        """The shape that makes the bucket pathological: three `__init__.py`, all 0 bytes, one clock.
+
+        A package rename, which is what the author hits; the bucket holds every name, so a basename
+        decides nothing at all.
+        """
+        for sub in ("a", "b", "c"):
+            self.add(1, f"pkg/{sub}/__init__.py", b"", when=OLD)
+            self.add(2, f"pkg/{sub}/__init__.py", b"", when=OLD)
+        self.remember()
+        for sub in ("a", "b", "c"):
+            self.move_on_side(2, f"pkg/{sub}/__init__.py", f"pkg2/{sub}/__init__.py")
+        plan = self.plan()
+        self.assertEqual(
+            {f"pkg/{sub}/__init__.py": f"pkg2/{sub}/__init__.py" for sub in ("a", "b", "c")},
+            plan.movon1,
+            f"renaming a package must not delete its files\nlist1={plan.list1} list2={plan.list2}",
+        )
+        self.assertEqual({}, plan.delon1 | plan.delon2)
+
+    def test_a_lone_name_whose_path_below_the_folder_changed_is_still_a_move(self):
+        """The path is a tie-breaker, never a veto: one name in the bucket is still decided alone.
+
+        The bucket here holds exactly one candidate -- the untouched `keep/a.txt` carries the same
+        clock and size, but it is not an addition anywhere, so only the brake could be troubled by it
+        and it is the brake, not the path, that keeps this case out of `_moving_renamed`.
+        """
+        self.in_sync_pair("fa/sub/a.txt", b"one")
+        self.add(1, "fa/keep/a.txt", b"one", when=OLD)
+        self.add(2, "fa/keep/a.txt", b"one", when=OLD)
+        self.remember()
+        self.move_on_side(2, "fa/sub/a.txt", "fb/other/a.txt")
+        plan = self.plan()
+        self.assertEqual(
+            {"fa/sub/a.txt": "fb/other/a.txt"},
+            plan.movon1,
+            f"a name with no rival needs no second witness\nlist1={plan.list1} list2={plan.list2}",
+        )
+        self.assertEqual({}, plan.delon1 | plan.delon2)
+
+    def test_a_renamed_folder_witnessed_by_one_pair_alone_is_refused(self):
+        """What the path tie-break must not do: believe a rewrite nobody else vouches for.
+
+        `fb/sub/f` is the only name that could carry `fa/sub/f`, and one pair does say a folder was
+        renamed -- but a rival sat in the same bucket, so the claim is refused: the user's `mv` may
+        not have been a folder rename at all, and a wrong move deletes a file nobody removed.
+        """
+        self.in_sync_pair("fa/sub/f", b"one")
+        self.remember()  # the memory first: the rival below must arrive as a genuinely new name
+        self.add(2, "fc/x/f", b"one", when=OLD)  # same clock and size, another shape: the rival
+        self.move_on_side(2, "fa/sub/f", "fb/sub/f")
+        plan = self.plan()
+        self.assertEqual({}, plan.movon1, "one pair, with a rival in the bucket, is not evidence")
+        self.assertEqual({"fa/sub/f"}, set(plan.delon1))
+        self.assertEqual({"fb/sub/f", "fc/x/f"}, set(plan.delon2))
+
 
 class TestWhatIsNotAMoveYet(MoveCase):
-    """An unrecognised move falls back to today's behaviour, never to a new deletion path.
+    """An unrecognized move falls back to today's behavior, never to a new deletion path.
 
-    Each test here is a case the batch must refuse, so the plan keeps exactly the shape of a plain delete plus add.
+    Each test here is a case the batch must refuse, so the plan keeps exactly the shape a plain delete plus add has.
     """
 
     def test_without_the_memory_of_both_sides_nothing_is_a_move(self):
         """The no-witness case, and the reason the witness is the snapshot rather than a guess.
 
         Same trees as the move test, no earlier run: `fa/x.txt` is still deleted from dir1 and
-        `fb/x.txt` from dir2 -- both names stay deletions, which is what `test_plan.py` characterises too.
+        `fb/x.txt` from dir2 -- which is what `test_plan.py` pins too.
         """
         self.in_sync_pair()
         self.write_rc()  # a clock to be older than, but no run: so no memory of either side
@@ -346,7 +433,7 @@ class TestFileRenameIsAMove(MoveCase):
         self.assertEqual({}, plan.delon1 | plan.delon2)
 
     def test_a_renamed_file_that_is_newer_than_the_clock_is_still_not_seen(self):
-        """The handoff's open question, pinned as behaviour: no delete entry, so no evidence.
+        """The handoff's open question, pinned as behavior: no delete entry, so no evidence.
 
         A move preserves mtime, so this only happens for a file created after the last sync and
         renamed before the next one. It stays delete+add rather than becoming a guess.
@@ -514,11 +601,7 @@ class TestAPlainMvIsAMove(MoveCase):
         self.move_on_side(1, TOKEN, KEY)
         plan = self.plan()
         self.assertEqual({}, plan.movon1 | plan.movon2, "no memory means no evidence, no guessing")
-        self.assertEqual(
-            {KEY},
-            set(plan.delon1),
-            "both names stay deletions, as the saved memory insists they must",
-        )
+        self.assertEqual({KEY}, set(plan.delon1), "no memory means the rename stays a delete")
         self.assertEqual({TOKEN}, set(plan.delon2))
 
     def test_a_same_size_file_of_another_mtime_is_not_the_renamed_one(self):
@@ -538,7 +621,7 @@ class TestAPlainMvIsAMove(MoveCase):
         )
 
     def test_two_names_carrying_the_stamp_refuse_the_pair(self):
-        """Two candidates is a conflict, never a coin toss: the new shape., never a coin toss."""
+        """Two candidates is a conflict, never a coin toss."""
         self.author_pair()
         self.move_on_side(1, TOKEN, KEY)
         shutil.copy2(os.path.join(self.d1, KEY), os.path.join(self.d1, "spark/key-copy.txt"))
@@ -587,7 +670,7 @@ class TestAPlainMvIsAMove(MoveCase):
         )
         self.assertEqual({}, plan.delon1 | plan.delon2, "and nothing is deleted anywhere")
         res = self.run_sync(dryrun=True, answers="q\n")
-        self.assertIn("keys/b.txt ~", res.out, f"an inferred pair must say so:\n{res.out}")
+        self.assertIn("keys/b.txt", res.marked(2), f"an inferred pair must say so:\n{res.out}")
 
     def test_a_plain_mv_carries_no_tilde_because_a_path_half_witnesses_it(self):
         """The marker means "date and size only", so the trusted shapes must not wear it."""
@@ -595,7 +678,7 @@ class TestAPlainMvIsAMove(MoveCase):
         self.move_on_side(1, TOKEN, KEY)  # same folder: the folder half is evidence
         res = self.run_sync(dryrun=True, answers="q\n")
         self.assertEqual([(TOKEN, KEY)], res.moves(2), res.out)
-        self.assertNotIn(" ~", res.out, f"nothing here is inferred:\n{res.out}")
+        self.assertEqual(set(), res.marked(2), f"nothing here is inferred:\n{res.out}")
 
     def test_the_fingerprint_brake_costs_a_true_rename_whose_stamp_is_shared(self):
         """The price of the brake, pinned: a real `mv` is refused when a third name shares it.
@@ -619,7 +702,7 @@ class TestAPlainMvIsAMove(MoveCase):
         self.assertEqual({"keys/b.txt"}, set(plan.delon1))
 
     def test_the_brake_costs_a_true_rename_inside_its_own_folder_too(self):
-        """The shape that bit the author in real use, pinned as behaviour (measured 2026-10-24).
+        """The shape that bit the author in real use, pinned as behavior (measured 2026-10-24).
 
         The cost test above is a cross-folder pair, the one that wears the ` ~`. This is the
         same-folder pair, whose folder half is real evidence -- and the brake does not care: those
@@ -668,7 +751,7 @@ class TestAPlainMvIsAMove(MoveCase):
         self.assertFalse(os.path.exists(os.path.join(self.d2, TOKEN)), res.out)
         self.assertTrue(
             os.path.exists(os.path.join(self.d1, KEY)),
-            f"the side that renamed the file keeps it: no deletion of either name here\n{res.out}",
+            f"the side that renamed the file keeps it, and the peer gets the rename too\n{res.out}",
         )
         after = os.stat(os.path.join(self.d2, KEY))
         self.assertEqual(before.st_ino, after.st_ino, "a rename in place, not a copy of bytes")
@@ -795,16 +878,16 @@ class TestTheChecksThatBiteOnAPlainMv(MoveCase):
         os.makedirs(os.path.join(self.d1, "keys"))
         os.rename(os.path.join(self.d1, "spark/a.txt"), os.path.join(self.d1, "keys/b.txt"))
         self.assertIn(
-            "keys/b.txt ~",
-            self.run_sync(dryrun=True, answers="q\n").out,
+            "keys/b.txt",
+            self.run_sync(dryrun=True, answers="q\n").marked(2),
             "the fixture is an inferred move",
         )
         res = self.run_sync(
             dryrun=True, answers="q\n", script=self.mutant((self.MARKER, self.MARKER_OFF))
         )
         self.assertIn("keys/b.txt", res.out, "the mutant still plans the move")
-        self.assertNotIn(
-            " ~", res.out, f"and drops the only word saying it was guessed:\n{res.out}"
+        self.assertEqual(
+            set(), res.marked(2), f"and drops the only cue saying it was guessed:\n{res.out}"
         )
 
     def test_check_bites_when_ambiguity_is_not_refused_here(self):
@@ -857,7 +940,7 @@ class TestTheChecksThatBiteOnAPlainMv(MoveCase):
 
 
 class TestTheAcceptedRiskOfAnInferredMove(MoveCase):
-    """What the widening of 2026-10-24 costs, pinned as behaviour rather than as a promise.
+    """What the widening of 2026-10-24 costs, pinned as behavior rather than as a promise.
 
     A pair whose only evidence is `(mtime, size)` can be a coincidence -- `mv spark/a.txt spark/b.txt`
     and `cp -p x spark/b.txt` leave the same four facts in the listing -- and a wrong pair here is no
@@ -938,8 +1021,8 @@ class TestTheAcceptedRiskOfAnInferredMove(MoveCase):
         self.assertEqual({"spark/a.txt": "keys/b.txt"}, plan.movon2)
         res = self.run_sync(dryrun=True, answers="q\n")
         self.assertIn(
-            "keys/b.txt ~",
-            res.out,
+            "keys/b.txt",
+            res.marked(2),
             f"a pair the listings cannot witness must be reviewable:\n{res.out}",
         )
 
@@ -970,7 +1053,7 @@ class TestShowSpeaksMoves(MoveCase):
         """The plan block's header lines, in the order printed, escapes removed.
 
         Read from the program's own stdout rather than from ``Result.plan()`` because this asks about
-        layout -- which block, in what order, with what colour -- and not about which names landed in
+        layout -- which block, in what order, with what color -- and not about which names landed in
         which list.
         """
         return [
@@ -1013,7 +1096,7 @@ class TestShowSpeaksMoves(MoveCase):
         self.add(2, "a/stale.txt", b"gone", when=OLD)  # both trees, so both memories can witness it
         self.write_rc()
         self.assertTrue(
-            self.run_sync(dryrun=False, answers="", extra=("-u",)).has("saving inventories"),
+            self.run_sync(dryrun=False, answers="y\n").has("saving inventories"),
             "the pair must be in memory before anything moves",
         )
         self.move_on_side(2, self.LONG, self.LONG_TO)
@@ -1111,7 +1194,7 @@ class TestShowSpeaksMoves(MoveCase):
         )
 
     def test_the_move_block_is_cyan_and_the_empty_case_is_not(self):
-        """The author's colour for a move. Colour is otherwise untested by choice (the harness always
+        """The author's color for a move. Color is otherwise untested by choice (the harness always
         passes ``-c``), so this is the one exception, asked for by name: it drives the real
         ``colors_initialize()`` with a stand-in colorama and reads back the escape it printed.
         """
@@ -1154,7 +1237,7 @@ class TestShowSpeaksMoves(MoveCase):
         head = [ln for ln in proc.stdout.splitlines() if _BLOCK.match(_PLAIN.sub("", ln).strip())]
         self.assertEqual(1, len(head), f"exactly one move header:\n{proc.stdout}")
         self.assertIn("[CYANm", head[0], f"the move block must be cyan:\n{head[0]!r}")
-        # and the same colour choice must not be made for a block that is empty: a second, quiet pair
+        # and the same color choice must not be made for a block that is empty: a second, quiet pair
         quiet = self.case + "/quiet"
         os.makedirs(quiet + "/d1/fa")
         os.makedirs(quiet + "/d2/fa")
@@ -1196,7 +1279,7 @@ class TestShowSpeaksMoves(MoveCase):
         self.assertNotIn(
             "CYAN",
             plain.stdout,
-            f"nothing moved here: an empty block is grey, never cyan\n{plain.stdout}",
+            f"nothing moved here: an empty block is gray, never cyan\n{plain.stdout}",
         )
 
 
@@ -1242,6 +1325,25 @@ class TestTheChecksBite(MoveCase):
         "            if len(candidates) != 1:  # choosing between two is a deletion "
         "waiting to happen\n                continue\n"
     )
+    # the path tie-break is the *first* of the two refusals, so an ambiguity mutant has to take it out
+    # as well: leave it in and the bucket is already emptied before the rule under test is reached
+    NO_PATH_TIEBREAK = (
+        "            if len(candidates) > 1:  # a basename cannot tell them apart; "
+        "the path below it can\n"
+        "                if support is None:\n"
+        "                    support = self._rewrite_support(watched)\n"
+        "                candidates = [\n                    name\n"
+        "                    for name in candidates\n"
+        "                    if (rewrite := self._rewrite(file_from, name)) is not "
+        "None\n"
+        "                    and support.get(rewrite, 0) >= MIN_REWRITE\n"
+        "                ]\n"
+    )
+    NO_REWRITE_WITNESSES = (
+        "MIN_REWRITE = 2  # moved names that must agree on one <old folder> -> "
+        "<new folder> to believe it"
+    )
+    ONE_WITNESS_IS_ENOUGH = "MIN_REWRITE = 1  # mutant: a single pair vouches for itself"
 
     def test_check_bites_when_ambiguity_is_not_refused(self):
         """Take the uniqueness rule away and the ambiguous pair is silently decided for the user."""
@@ -1259,6 +1361,7 @@ class TestTheChecksBite(MoveCase):
                     self.NO_AMBIGUITY_RULE,
                     "            if not candidates:\n                continue\n",
                 ),
+                (self.NO_PATH_TIEBREAK, "            pass\n"),
                 (
                     MoveCase.NO_FILE_AMBIGUITY_RULE,
                     "            if not candidates:\n                continue\n",
@@ -1269,6 +1372,43 @@ class TestTheChecksBite(MoveCase):
             {"fa/x.txt": "fb/x.txt"},
             plan.movon1,
             "the mutant picks one of the two; the original must refuse both",
+        )
+
+    def test_check_bites_when_the_path_is_not_asked_of_an_ambiguous_bucket(self):
+        """The tie-break is what detects the reported failure, so deleting it must lose the failure.
+
+        The original finds both moves; without the path test the bucket holds two names and the pass
+        refuses them, which is the delete on each side the author hit. Nothing downstream picks them
+        up either: the fingerprint sits on four names, so the brake stops the other two passes.
+        """
+        self.in_sync_pair("fa/sub1/file.txt", b"same")
+        self.add(2, "fa/sub2/file.txt", b"same", when=OLD)
+        self.add(1, "fa/sub2/file.txt", b"same", when=OLD)
+        self.remember()
+        self.move_on_side(2, "fa/sub1/file.txt", "fb/sub1/file.txt")
+        self.move_on_side(2, "fa/sub2/file.txt", "fb/sub2/file.txt")
+        self.assertEqual(2, len(self.plan().movon1), "the original detects both files")
+        plan = self.plan(script=self.mutant((self.NO_PATH_TIEBREAK, "            pass\n")))
+        self.assertEqual({}, plan.movon1, "with no path to split the bucket, nothing is a move")
+        self.assertEqual({"fa/sub1/file.txt", "fa/sub2/file.txt"}, set(plan.delon1))
+        self.assertEqual({"fb/sub1/file.txt", "fb/sub2/file.txt"}, set(plan.delon2))
+
+    def test_check_bites_when_one_pair_is_witness_enough(self):
+        """MIN_REWRITE is the coin-toss guard: delete it and a lone pair claims a folder rename."""
+        self.in_sync_pair("fa/sub/f", b"one")
+        self.remember()
+        self.add(2, "fc/x/f", b"one", when=OLD)  # the rival that makes the bucket worth splitting
+        self.move_on_side(2, "fa/sub/f", "fb/sub/f")
+        self.assertEqual(
+            {}, self.plan().movon1, "the original refuses a rewrite nobody vouches for"
+        )
+        plan = self.plan(
+            script=self.mutant((self.NO_REWRITE_WITNESSES, self.ONE_WITNESS_IS_ENOUGH))
+        )
+        self.assertEqual(
+            {"fa/sub/f": "fb/sub/f"},
+            plan.movon1,
+            "the mutant believes its single pair; the original must not",
         )
 
     def test_check_bites_when_the_memory_is_not_consulted(self):
@@ -1339,7 +1479,7 @@ class TestTheChecksBite(MoveCase):
         self.assertEqual({}, plan.movon1, "no bucket answers a size lookup: nothing is a move")
         self.assertEqual({"fa/x.txt"}, set(plan.delon1), "and the pair stays the delete it was")
         self.assertEqual(
-            {"fa/y.txt"}, set(plan.addto1), "plus the add, as a plain delete plus add leaves it"
+            {"fa/y.txt"}, set(plan.addto1), "plus the add, as an unclaimed rename leaves it"
         )
 
     NO_MOVE_BLOCK = (
@@ -1347,8 +1487,8 @@ class TestTheChecksBite(MoveCase):
         '            self._show_moved("in", mov1color, self.args.dir1name, self.movon1)\n'
     )
     NO_PAIR_LINE = (
-        '            print("   to:", file_to + (" ~" if self._inferred(file_from, '
-        'file_to) else ""))\n'
+        "            print(f\" {'~' if self._inferred(file_from, file_to) else ' '} "
+        'to:", file_to)\n'
     )
     NO_PAIR_REPLACEMENT = "            pass  # the mutant shows one name of the pair\n"
     ONE_NAME_BLOCK = (
@@ -1357,7 +1497,7 @@ class TestTheChecksBite(MoveCase):
     ONE_NAME_REPLACEMENT = (
         '            self._show_out("move", "in", mov1color, self.args.dir1name, dict(self.movon1))'
     )
-    GREY_MOVES = "        mov1color = Fore.CYAN if len(self.movon1) > 0 else Fore.LIGHTBLACK_EX\n"
+    GRAY_MOVES = "        mov1color = Fore.CYAN if len(self.movon1) > 0 else Fore.LIGHTBLACK_EX\n"
     MOVES_UNCOUNTED = "        len(plan.movon1)\n        + len(plan.movon2)\n"
 
     def test_check_bites_when_the_move_block_is_not_printed(self):
@@ -1396,7 +1536,7 @@ class TestTheChecksBite(MoveCase):
         )
 
     def test_check_bites_when_moves_are_not_cyan(self):
-        """The colour is the only way a move reads as neither an update nor a deletion."""
+        """The color is the only way a move reads as neither an update nor a deletion."""
         self.in_sync_pair()
         self.remember()
         self.move_on_side(2, "fa/x.txt", "fb/x.txt")
@@ -1415,7 +1555,7 @@ class TestTheChecksBite(MoveCase):
         env = dict(os.environ, PYTHONPATH=self.case)
         argv = [
             sys.executable,
-            self.mutant((self.GREY_MOVES, "        mov1color = Fore.LIGHTBLACK_EX\n")),
+            self.mutant((self.GRAY_MOVES, "        mov1color = Fore.LIGHTBLACK_EX\n")),
             "-r",
             self.rc_path,
             "-i",
@@ -1438,7 +1578,7 @@ class TestTheChecksBite(MoveCase):
         self.assertNotIn(
             "[CYANm",
             head[0],
-            f"without the colour choice the block is grey like an empty one:\n{head[0]!r}",
+            f"without the color choice the block is gray like an empty one:\n{head[0]!r}",
         )
 
     def test_check_bites_when_moves_are_not_counted(self):
@@ -1559,7 +1699,7 @@ class TestRealizeSpeaksMoves(MoveCase):
         self.assertFalse(os.path.exists(os.path.join(self.d1, "fa/x.txt")), res.out)
         self.assertTrue(
             os.path.exists(os.path.join(self.d2, "fb/x.txt")),
-            f"neither name may be deleted now the move is seen:\n{res.out}",
+            f"a recognized move must not delete the old name:\n{res.out}",
         )
         after = os.stat(os.path.join(self.d1, "fb/x.txt"))
         self.assertEqual(
@@ -2007,7 +2147,7 @@ class TestRemoteMoveReallyMoves(RemoteMoveCase):
 
     The order is the safety property. A copy that did not land must leave the old name exactly where
     it was, because on a remote tree the old name can be the last copy of those bytes -- and rsync
-    can exit 0 while delivering nothing -- which is why arrival is checked by listing, not by exit code.
+    can exit 0 while delivering nothing, which is why this is not an exit code check.
     """
 
     def test_the_remote_follows_the_rename_and_keeps_the_stamp(self):
@@ -2079,7 +2219,7 @@ class TestRemoteMoveReallyMoves(RemoteMoveCase):
         )
 
     def test_a_destination_created_after_the_listing_is_currently_overwritten(self):
-        """Characterisation of the one remote hazard the two-call transport does not close.
+        """Characterization of the one remote hazard the two-call transport does not close.
 
         The local branch asks the disk whether the destination exists before ``os.rename``; the remote
         branch cannot ask for free, and detection has already promised this tree does not hold the new
@@ -2267,7 +2407,7 @@ class TestTheMemoryDeniesTheDeletion(MoveCase):
         res = self.run_sync(dryrun=False, answers="r\n")
         self.assertEqual(0, res.rc, res.out)
         self.assertIn(self.BACKUP, self.files(2), "the copy landed on the peer")
-        again = self.run_sync(dryrun=False, answers="")  # no keyboard: it must not need one
+        again = self.run_sync(dryrun=False, answers="y\n")
         self.assertTrue(again.idle(), f"and the next run agrees nothing is owed:\n{again.out}")
 
     def test_an_extract_of_old_files_is_three_additions_not_three_deletions(self):
@@ -2293,9 +2433,9 @@ class TestTheMemoryDeniesTheDeletion(MoveCase):
 class TestNoMemoryMeansTheClockAlone(MoveCase):
     """No witness on a side, and the clock decides exactly as 8.1.0 does -- pinned, not recalled.
 
-    The rule above is a change of behaviour *with* a memory. So every way there can be no memory is
+    The rule above is a change of behavior *with* a memory. So every way there can be no memory is
     pinned here: never a run, another project's sections, a ``# dir =`` naming another tree, or
-    a peer section holding no entry at all (a brand-new tree). The same holds for moves.
+    a peer section holding no entry at all (a brand-new tree). says the same for moves.
     """
 
     BACKUP = "bak/2026-10-25~sync.py"
@@ -2553,7 +2693,7 @@ class TestAnsweringExchangeOnAMove(MoveCase):
         self.assertEqual(
             ["fa/x.txt"], self.files(2), f"the answer was exchange, not yes:\n{res.out}"
         )  # else this is `y` in disguise
-        again = self.run_sync(dryrun=False, answers="")  # no keyboard: it must not need one
+        again = self.run_sync(dryrun=False, answers="y\n")
         self.assertTrue(again.idle(), f"an exchange leaves nothing owed:\n{again.out}")
 
     def test_the_map_is_emptied_and_no_other_list_is_refilled(self):

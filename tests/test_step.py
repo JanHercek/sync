@@ -131,7 +131,7 @@ class TestStepDeletePass(SyncCase):
         """If 'copy' ran the delete branch it aimed at the empty side and copied nothing.
 
         Measured: the doomed file survives and the deletion guard reports a name it cannot find --
-        the guard firing on a real path, not a fixture artefact.
+        the guard firing on a real path, not a fixture artifact.
         """
         self._stale_pair()
         res = self._step(

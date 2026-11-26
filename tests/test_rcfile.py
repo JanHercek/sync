@@ -246,7 +246,7 @@ class TestRcfileOption(SyncCase):
         # on side 1 only, older than starttime: what a deletion on side 2 looks like after a sync
         self.add(1, "a/gone_on_2.txt", when=OLD)
 
-    # (a) ------------------------------------------------------------------ the name is honoured
+    # (a) ------------------------------------------------------------------ the name is honored
     def test_the_named_rcfile_is_the_one_that_is_read(self):
         named = self.case + "/named.cfg"
         self.write_rc(path=named)
@@ -521,8 +521,8 @@ class TestVersionFlag(SyncCase):
         instead of this question -- measured, a guard moved below it turns exactly this test red
         (a guard moved a few lines *earlier*, still above ``update_rcfile()``, is an equivalent
         mutant and no test can see it). HOME and TMPDIR go to the case dir, so a mutant that gets
-        further cannot touch the real $HOME. Each leg is broken separately, per
-        Delete the guard, make it never fire, invert it, move it below the dirs.
+        further cannot touch the real $HOME. Each leg is broken separately: delete the guard,
+        make it never fire, invert it, move it below the dirs.
         """
         sync = load_sync()
         printed = io.StringIO()
@@ -603,7 +603,7 @@ class TestStoredDirsGainTheirSlash(SyncCase):
     The path was normalized in memory long ago (``_setup_dir``, applied to the value read back), so
     this is not a data bug -- it is the file saying one thing while the run does another. The author
     asked for the slash to be added on read and saved back, with one exception the project already
-    owns: a dry run writes nothing (**a dry run writes nothing**), so ``-d`` leaves the stored text alone.
+    owns: a dry run writes nothing, so ``-d`` leaves the stored text alone.
     """
 
     NO_WRITE_BACK = (

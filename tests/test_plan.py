@@ -73,7 +73,7 @@ class TestPlan(SyncCase):
         self.assertEqual(["* a/x.txt"], res.names("update", 1), res.out)
 
     def test_move_is_currently_deleted_on_both_sides_H1(self):
-        """Characterisation of the plain `mv`: it preserves mtime, so both copies look deleted.
+        """A `mv` preserves mtime, so both copies look deleted.
 
         This is what the move feature must stop doing; until then it documents
         the data loss rather than preventing it.
@@ -87,6 +87,44 @@ class TestPlan(SyncCase):
         res = self.run_sync()
         self.assertEqual(["b/f.txt"], res.names("delete", 1), res.out)
         self.assertEqual(["a/f.txt"], res.names("delete", 2), res.out)
+
+    ORDER = ("sub/x", "sub.txt", "sub/B.txt", "sub/a.txt", "sub2.txt", "Zebra.md", "apple.md")
+
+    def test_every_list_in_the_plan_is_printed_sorted(self):
+        """The plan prints what the run performs only if the names have one order too: byte-sorted lists.
+
+        Sorted once in `prepare()`, so neither the way the listing walked the tree -- it finishes a
+        whole directory before the sibling that sorts after it -- nor the locale reaches the user,
+        and `show()`, step mode and the --files-from file agree. `names()` sorts, so it cannot pin
+        this: the assertion has to read the printed order.
+        """
+        for name in self.ORDER:
+            self.add(2, name, when=NEW)  # every one of them is an addition on the other side
+        self.write_rc()
+        printed = self.run_sync().plan()[("add", 1)]
+        self.assertEqual(
+            ["Zebra.md", "apple.md", "sub.txt", "sub/B.txt", "sub/a.txt", "sub/x", "sub2.txt"],
+            printed,
+            "one byte order, whatever order the listing came in",
+        )
+
+    def test_check_bites_when_the_plan_lists_are_not_sorted(self):
+        """Take the sort away and the block comes back as the listing delivered it: unsorted."""
+        for name in self.ORDER:
+            self.add(2, name, when=NEW)
+        self.write_rc()
+        script = self.mutant(
+            (
+                "            ordered = sorted(names.items())",
+                "            ordered = list(names.items())",
+            )
+        )
+        printed = self.run_sync(script=script).plan()[("add", 1)]
+        self.assertNotEqual(
+            sorted(printed),
+            printed,
+            "the mutant prints a whole directory before its sibling; the plan must not",
+        )
 
 
 class TestSizeColumn(SyncCase):
