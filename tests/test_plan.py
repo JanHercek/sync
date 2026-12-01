@@ -127,6 +127,27 @@ class TestPlan(SyncCase):
         )
 
 
+class TestTheFrameSpeaksItsUnits(SyncCase):
+    """The `=` lines a script greps, and what a person reading them has to be able to tell apart.
+
+    Two of them carry a duration and neither said which unit: `=rdy 0.108` was a plan that took a
+    tenth of a second, and `=done 1.137` was work that took a second and a bit -- the one number is
+    listings plus memory, the other is `rsync`. Both now end in `s`, the abbreviation is spelled out
+    to join `=plan` and `=done`, and a count of one agrees with its noun in the header too.
+    """
+
+    def test_a_run_reports_ready_and_done_in_seconds(self):
+        self.add(2, "a/new.txt", when=NEW)
+        self.write_rc()
+        res = self.run_sync()
+        self.assertRegex(
+            res.out, r"(?m)^=ready \d[\d.]*s, 1 file \(run,step,quit\)", f"plan time:\n{res.out}"
+        )
+        self.assertRegex(res.out, r"(?m)^=done \d[\d.]*s$", f"work time:\n{res.out}")
+        self.assertIn(" add 1 file to ", res.out, f"one add is one file:\n{res.out}")
+        self.assertNotIn("=rdy", res.out, f"one word per frame line:\n{res.out}")
+
+
 class TestSizeColumn(SyncCase):
     """rsync does not print the size as a plain number: it groups digits (``20,427``), prints
     ``0`` for a fifo/socket and ``major,minor`` for a device. Any file over 1000 bytes used to

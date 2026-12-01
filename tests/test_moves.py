@@ -28,7 +28,7 @@ from unittest import mock
 from tests.support import LATER, NEW, OLD, SRC, START, SyncCase, _epoch, load_sync
 
 MOVED = ("2020-01-02 03:04:05", 7)  # what the listing says about fa/x.txt after a mv
-_BLOCK = re.compile(r"^(add|update|delete|move) \d+ files (to|in|from) \S+$")
+_BLOCK = re.compile(r"^(add|update|delete|move) \d+ files? (to|in|from) \S+$")
 _PLAIN = re.compile(r"\033\[[A-Z_]+m")  # what the color shim below prints, for the layout checks
 
 
@@ -746,7 +746,7 @@ class TestAPlainMvIsAMove(MoveCase):
         before = os.stat(os.path.join(self.d2, TOKEN))
         res = self.run_sync(dryrun=False, answers="r\n")
         self.assertEqual(0, res.rc, res.out)
-        self.assertIn(" moving 1 files in ", res.out, res.out)
+        self.assertIn(" moving 1 file in ", res.out, res.out)
         self.assertTrue(os.path.exists(os.path.join(self.d2, KEY)), res.out)
         self.assertFalse(os.path.exists(os.path.join(self.d2, TOKEN)), res.out)
         self.assertTrue(
@@ -1127,7 +1127,7 @@ class TestShowSpeaksMoves(MoveCase):
         # so it is where "the plan is what the run does" can be pinned rather than recalled
         executed = [
             m.group(1)
-            for m in re.finditer(r"\b(moving|updating|adding|deleting) \d+ files ", res.out)
+            for m in re.finditer(r"\b(moving|updating|adding|deleting) \d+ files? ", res.out)
         ]
         self.assertEqual(
             [
@@ -1162,7 +1162,7 @@ class TestShowSpeaksMoves(MoveCase):
         self.move_on_side(2, self.LONG, self.LONG_TO)
         res, plan = self.shown()
         self.assertEqual({self.LONG: self.LONG_TO}, plan.movon1)
-        self.assertIn(", 1 files", res.out, f"one move is one file of work:\n{res.out}")
+        self.assertIn(", 1 file", res.out, f"one move is one file of work:\n{res.out}")
 
     def test_the_move_block_follows_the_nfiles_cap_like_the_others(self):
         """``-n 1`` prints one entry of a block and then the ``...`` tail; a move is two lines."""
@@ -1189,7 +1189,7 @@ class TestShowSpeaksMoves(MoveCase):
         self.assertEqual({}, plan.movon1 | plan.movon2)
         self.assertEqual([], res.names("move", 1) + res.names("move", 2))
         self.assertFalse(
-            any("move" in ln and "files" in ln for ln in res.out.splitlines()),
+            any("move" in ln and "file" in ln for ln in res.out.splitlines()),
             f"nothing moved, so nothing to announce:\n{res.out}",
         )
 
@@ -1484,16 +1484,14 @@ class TestTheChecksBite(MoveCase):
 
     NO_MOVE_BLOCK = (
         "        if self.args.verbose or len(self.movon1) > 0:\n"
-        '            self._show_moved("in", mov1color, self.args.dir1name, self.movon1)\n'
+        "            self._show_moved(mov1color, self.args.dir1name, self.movon1)\n"
     )
     NO_PAIR_LINE = (
         "            print(f\" {'~' if self._inferred(file_from, file_to) else ' '} "
         'to:", file_to)\n'
     )
     NO_PAIR_REPLACEMENT = "            pass  # the mutant shows one name of the pair\n"
-    ONE_NAME_BLOCK = (
-        '            self._show_moved("in", mov1color, self.args.dir1name, self.movon1)'
-    )
+    ONE_NAME_BLOCK = "            self._show_moved(mov1color, self.args.dir1name, self.movon1)"
     ONE_NAME_REPLACEMENT = (
         '            self._show_out("move", "in", mov1color, self.args.dir1name, dict(self.movon1))'
     )
@@ -1694,7 +1692,7 @@ class TestRealizeSpeaksMoves(MoveCase):
         before = os.stat(os.path.join(self.d1, "fa/x.txt"))
         res = self.run_sync(dryrun=False, answers="r\n")
         self.assertEqual(0, res.rc, res.out)
-        self.assertIn(" moving 1 files in ", res.out, res.out)
+        self.assertIn(" moving 1 file in ", res.out, res.out)
         self.assertTrue(os.path.exists(os.path.join(self.d1, "fb/x.txt")), res.out)
         self.assertFalse(os.path.exists(os.path.join(self.d1, "fa/x.txt")), res.out)
         self.assertTrue(
@@ -1832,7 +1830,7 @@ class TestRealizeSpeaksMoves(MoveCase):
         # and "N files" is what tells realize's headers from show()'s plan block (which says "move")
         headers = [
             m.group(1)
-            for m in re.finditer(r"\b(moving|updating|adding|deleting) \d+ files ", res.out)
+            for m in re.finditer(r"\b(moving|updating|adding|deleting) \d+ files? ", res.out)
         ]
         self.assertEqual(["moving", "updating", "adding", "deleting"], headers, res.out)
 
@@ -1852,7 +1850,7 @@ class TestRealizeSpeaksMoves(MoveCase):
         self.renamed_folder_on_side2()
         res = self.run_sync(dryrun=False, answers="s\nr\ny\ny\n")
         self.assertEqual(0, res.rc, res.out)
-        self.assertNotIn(" moving 1 files in ", res.out.replace(" moving", " MOVED"), res.out)
+        self.assertNotIn(" moving 1 file in ", res.out.replace(" moving", " MOVED"), res.out)
         self.assertFalse(
             os.path.exists(os.path.join(self.d1, "fa/x.txt")),
             f"reverted means handed back to the delete pass:\n{res.out}",
@@ -1893,7 +1891,7 @@ class TestTheChecksThatBiteOnRealize(MoveCase):
         "        self._try_rsync(Mode.MOV, msg, dir2, dir1, self.movon1, 1)\n"
     )
     NO_EMPTY_DIRS = (
-        "        self._remove_empty_dirs(dirs_to_check)"
+        "        self._remove_empty_dirs(dirs_to_check, tree)"
         "  # emptied folders, or they linger forever\n"
     )
     NO_MAKEDIRS = "                os.makedirs(os.path.dirname(new), exist_ok=True)\n"
@@ -2004,12 +2002,18 @@ class RemoteMoveCase(MoveCase):
         calls = []
 
         def fake_run(cmd, **_kwargs):
-            found = re.search(r'--files-from="([^"]*)"', cmd)
+            # argv as a list, never a shell string: that the program hands rsync a list is itself
+            # one of the things under test, so it is pinned here, where every capture passes through
+            self.assertIsInstance(
+                cmd, list, f"rsync must be given argv, not a shell string: {cmd!r}"
+            )
+            line = " ".join(cmd)  # a rendering for the text assertions the tests below make
+            found = next((a for a in cmd if a.startswith("--files-from=")), None)
             names = []
             if found:  # check_output is built on run(), so a listing command arrives here too
-                with open(found.group(1), encoding="utf-8") as handle:
+                with open(found.split("=", 1)[1], encoding="utf-8") as handle:
                     names = handle.read().split()
-            calls.append({"cmd": cmd, "names": names})
+            calls.append({"cmd": line, "names": names})
             return subprocess.CompletedProcess(cmd, rc, "", "rsync went wrong\n" if rc else "")
 
         return calls, fake_run
@@ -2097,7 +2101,7 @@ class TestRemoteMoveSpeaksRsync(RemoteMoveCase):
             plan.realize()
         self.assertEqual(2, len(calls))
         for one in [c["cmd"] for c in calls]:
-            self.assertIn(f' --password-file="{self.case}/passwd" ', one, one)
+            self.assertIn(f" --password-file={self.case}/passwd ", one, one)
 
     def test_a_daemon_spec_needs_no_shell_and_no_second_transport(self):
         """``isremote()`` is ``":/" in s``, true of ``rsync://`` and ``host::mod`` too -- and those

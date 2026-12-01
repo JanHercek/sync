@@ -23,7 +23,7 @@ Copy `sync.py` anywhere.
 
 ```console
 $ ./sync.py -V
-=sync.py:8.2.0 python:3.14.4 rsync:3.4.1pv32
+=sync.py:8.3.0 python:3.14.4 rsync:3.4.1pv32
 ```
 
 ## Quick start
@@ -33,25 +33,25 @@ same, in prose, with what each flag costs.
 
 ```console
 $ ./sync.py -s myp ~/project/ ~/nas/project/
-sync.py:8.2.0 python:3.14.4 rsync:3.4.1pv32
+sync.py:8.3.0 python:3.14.4 rsync:3.4.1pv32
 =plan[myp]
-=rdy 0.101, 0 files
+=ready 0.101s, 0 files
  first run: update inventory? (yes,no)  saving inventories..
-=done 0.097
+=done 0.097s
 ```
 
 A pair that already agrees owes nothing, and a section that has never been remembered is asked first:
 the memory is what makes a later rename a move rather than a delete plus an add, and this is the run
 that can get one. Answer `y` and both sides are remembered, `n` and nothing is written at all; `-u`
 answers on the command line, without a question. Once the memory exists the question never comes
-again — an idle run prints `=rdy … , 0 files`, says `done` and leaves, waiting on no keyboard, which
+again — an idle run prints `=ready … , 0 files`, says `done` and leaves, waiting on no keyboard, which
 is what makes it the way to ask "are we in sync?". Later, the section name is enough:
 
 ```console
 $ ./sync.py -s myp
-sync.py:8.2.0 python:3.14.4 rsync:3.4.1pv32
+sync.py:8.3.0 python:3.14.4 rsync:3.4.1pv32
 =plan[myp]
-=rdy 0.107, 0 files
+=ready 0.107s, 0 files
 done
 ```
 
@@ -74,29 +74,30 @@ Two listings (each one `rsync --recursive`), the two remembered snapshots of the
 lands before anything is deleted. Inside every block the names are byte-sorted once, when the plan is
 made, so the plan you read, the plan `step` asks you about and the `--files-from` list `rsync` copies
 from are one list in one order — whatever order the two listings arrived in, and whatever the locale
-says about `Z` and `a`. The run frame is `=plan` … `=rdy` … `=done`, which is what a script
-around it greps. A run that did no work greps differently: it has no working time to report, so after
-`=rdy … , 0 files` it prints a bare `done` and leaves.
+says about `Z` and `a`. The run frame is `=plan` … `=ready` … `=done`, which is what a script
+around it greps; the seconds on `=ready` are the plan -- two listings and a comparison with the memories -- and
+the seconds on `=done` are the work. A run that did no work greps differently: it has no working time to report, so after
+`=ready … , 0 files` it prints a bare `done` and leaves.
 
 ## Moves
 
 ```console
 $ ./sync.py -d -s myp
-sync.py:8.2.0 python:3.14.4 rsync:3.4.1pv32
+sync.py:8.3.0 python:3.14.4 rsync:3.4.1pv32
 =plan[myp]
- move 1 files in ~/project/
+ move 1 file in ~/project/
  from: docs/note.txt
    to: docs/renamed.txt
- update 1 files in ~/project/
+ update 1 file in ~/project/
   * keep.txt
- update 1 files in ~/nas/project/
+ update 1 file in ~/nas/project/
   edit.txt
- add 1 files to ~/nas/project/
+ add 1 file to ~/nas/project/
   fresh.txt
- delete 1 files from ~/project/
+ delete 1 file from ~/project/
   docs/gone.txt
 =dry run
-=rdy 0.108, 5 files (run,step,quit)
+=ready 0.108s, 5 files (run,step,quit)
 ```
 
 (Paths shortened; what is checked is the plan itself, not the path text.)
@@ -128,9 +129,10 @@ local holds the bytes to copy.
 | at a pass | `yes` · `no` · `info` list the names · `step` · `quit`, plus the pass's own: `purge` (add), `exchange` (update), `copy` (delete), `revert` **and** `exchange` (move) |
 | at a file | `yes` · `no` · `quit`, plus the same pass answers |
 
-`copy` on a deletion copies the file back instead of deleting it, and stamps it now so it stops looking
-like a deletion (`-t` stops the stamping). No answer arriving at all — cron, a closed pipe, Ctrl-D —
-leaves with code 11 and a word about stdin, before anything is written.
+An answer is read without case: `Run` is `run`. `copy` on a deletion copies the file back instead of
+deleting it, and stamps it now so it stops looking like a deletion (`-t` stops the stamping). No answer
+arriving at all — cron, a closed pipe, Ctrl-D — leaves with code 11 and a word about stdin, before
+anything is written.
 
 ## What it keeps
 
@@ -161,14 +163,14 @@ deleted · `-c` no colors · `-V` versions.
 
   ```console
   $ ./sync.py -d -s myp
-  sync.py:8.2.0 python:3.14.4 rsync:3.4.1pv32
+  sync.py:8.3.0 python:3.14.4 rsync:3.4.1pv32
   =plan[myp]
-   delete 1 files from ~/project/
+   delete 1 file from ~/project/
     docs/note.txt
-   delete 1 files from ~/nas/project/
+   delete 1 file from ~/nas/project/
     docs/renamed.txt
   =dry run
-  =rdy 0.109, 2 files (run,step,quit)
+  =ready 0.109s, 2 files (run,step,quit)
   ```
 
   Both halves of the rename are queued for deletion, and `run` deletes them. `-d` first, or `step` and
@@ -189,16 +191,18 @@ deleted · `-c` no colors · `-V` versions.
 ## Speed
 
 The transfer is `rsync`'s, always has been; the program only lists the two trees, compares them with
-the two memories, and hands `rsync` a `--files-from` list per pass. Measured on one host (CPython
-3.14.4, `rsync 3.4.1`), 3 004 files and 112 MB including four 25 MB files: first real run
-`=done 1.137`, the same run again `=rdy 0.222, 0 files`. One machine, one run, not a benchmark —
+the two memories, and hands `rsync` a `--files-from` list per pass -- as one argv, never a string for
+a shell, so a folder called `My Docs` is one name and a name holding `$(..)` is only a name.
+Measured on one host (CPython 3.14.4, `rsync 3.4.1`), 3 004 files and 112 MB including four 25 MB
+files: first real run
+`=done 1.137s`, the same run again `=ready 0.222s, 0 files`. One machine, one run, not a benchmark —
 `--files-from` means the plan is two listings, so the daily case is the cost of listing twice.
 
 ## Tests and lint
 
 ```console
 $ python3 -B -m unittest discover -s tests -t .
-Ran 298 tests in 69.271s
+Ran 307 tests in 72.146s
 
 OK
 $ ruff check .
@@ -225,6 +229,6 @@ modified `sync.py` offered as a service is still offered to the people who use i
 |---|---|
 | `sync.py` | the whole program in one file. For daily usage you need nothing else in this repository |
 | `LICENSE` | AGPL-3.0, the canonical text |
-| `tests/` | `support.py` (fixtures, runner, mutant helper) and `test_plan`, `test_guards`, `test_safety`, `test_step`, `test_rcfile`, `test_inventory`, `test_moves` |
+| `tests/` | `support.py` (fixtures, runner, mutant helper) and `test_plan`, `test_guards`, `test_safety`, `test_step`, `test_rcfile`, `test_inventory`, `test_moves`, `test_transport` |
 | `ruff.toml` | the two lint settings above |
 | `tmp/` | the suite's scratch — `tmp/case-*`, created and removed by the tests; not in the repository, and `sync.py` never writes there |

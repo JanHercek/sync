@@ -21,7 +21,7 @@ from configparser import Error as ConfigError
 from datetime import datetime, timedelta
 from itertools import islice
 
-VERSION = "8.2.0"
+VERSION = "8.3.0"
 MIN_PYTHON = (3, 10)  # The oldest interpreter this program is expected to run on.
 # It is set by the file's own syntax (match, Twhat)
 #
@@ -42,6 +42,10 @@ Tmoves = dict[str, str]  # {file_from:file_to, ..}
 # the values, and it is the one that carries Tmoves -- so the pipeline below is typed Twhat and the
 # two places that read values (_execute_moves, _one_pair) are where the shapes are told apart.
 Twhat = Tfiles | Tmoves
+
+
+class InventoryError(ValueError):
+    """A line of the memory file that is not an entry: named by file, section and line."""
 
 
 class Mode(enum.Enum):
@@ -103,7 +107,7 @@ def dialog(msg: str, response: str) -> str:
         # input(msg) wrongly counts ANSI characters, so we must print them first
         print(msg, end="")
         try:
-            inp = input(" (" + response + ") ").strip()
+            inp = input(" (" + response + ") ").strip().lower()  # 'Run' and 'run' mean the same
         except EOFError:  # no keyboard: cron, a closed pipe, a Ctrl-D on the empty line
             print("\nno answer: stdin ended, leaving")
             sys.exit(11)
@@ -114,8 +118,18 @@ def dialog(msg: str, response: str) -> str:
 
 
 def isremote(sdir: str) -> bool:
-    """Remote dirs have :/ in their fullname(s)."""
-    return ":/" in sdir
+    """A remote spec carries a host in front of the path: rsync://, host::mod, user@host:path.
+
+    The host is what sits before the first '/', so a local path holding a colon later on stays
+    local -- and so does a Windows drive, whose "host" would be the single letter C.
+    """
+    head = sdir.split("/")[0]
+    return ":" in head and len(head.split(":")[0]) > 1
+
+
+def _cmd_line(cmd: list[str]) -> str:
+    """An argv list as one line, for the few places that print a command."""
+    return " ".join(cmd)
 
 
 def python_floor() -> str:
@@ -125,12 +139,16 @@ def python_floor() -> str:
 
 def versions() -> str:
     """Build versions."""
-    result = subprocess.run("rsync -V", check=False, shell=True, text=True, capture_output=True)
+    result = subprocess.run(["rsync", "-V"], check=False, text=True, capture_output=True)
     if result.returncode != 0:
         print(result.stderr)
         sys.exit(1)
-    result_list = result.stdout.split()
-    rsync_version = result_list[2].split("-")[0] + "pv" + result_list[5]
+    # the first line differs between builds ("protocol 31" vs "protocol version 32"), so take the
+    # version and the protocol by shape: a leading digit and a plain number, never a token position
+    tokens = result.stdout.splitlines()[0].split() if result.stdout else []
+    version = next((token for token in tokens if token[:1].isdigit()), "0")
+    protocol = next((token for token in reversed(tokens) if token.isdigit()), "0")
+    rsync_version = version.split("-")[0] + "pv" + protocol
     python_version = sys.version.split()[0]
     return "sync.py:" + VERSION + " python:" + python_version + " rsync:" + rsync_version
 
@@ -306,15 +324,16 @@ class Arguments:
         self.rcfile: str = t.cast("str", pargs.rcfile)
         # kept exactly as typed: _update_config() decides what is saved, '~' is expanded later
         self.invfile: str = t.cast("str", pargs.invfile)  # "" = not entered, exactly as -i ""
-        self.updateinventory: str = pargs.updateinventory
+        self.updateinventory: bool = pargs.updateinventory
         self.section: str = pargs.section  # always exists
         self.nfiles: int = pargs.nfiles  # always exists
         self.touch: bool = pargs.touch  # always exists
         self.colors: bool = pargs.colors  # always exists
         self.version: bool = pargs.version  # always exists
         self.dryrun: bool = pargs.dryrun  # always exists
-        self.verbose: int = pargs.verbose  # always exists
+        self.verbose: bool = pargs.verbose  # always exists
         self.stepinto: bool = False  # False=run, True=step
+        self.transfer_failed: bool = False  # a pass failed: this run's memory must not be trusted
         self.oldstarttime: str = ""
         self.newstarttime: str = ""
         self.startworktime: datetime = datetime.now()
@@ -334,7 +353,8 @@ class Arguments:
         sys.exit(errno)
 
     def _setup_dir(self, name: str) -> str:
-        """Dir name check and formatting."""
+        """Dir name check, '~' expansion (rsync gets argv, not a shell) and the trailing slash."""
+        name = os.path.expanduser(name)
         if name[-1] != "/":
             name += "/"
         return name
@@ -395,12 +415,20 @@ class Arguments:
             self._exit(f"rcfile {self.rcfile} section [{self.section}] has no starttime", 6)
         self.oldstarttime = self.config[self.section]["starttime"]  # needed for plan preparation
         self.newstarttime = str(datetime.now())  # it will come into config at end of sync
-        # save to disk
-        with open(self.rcfile, mode="w", encoding="utf-8") as configfile:
-            self.config.write(configfile)
+        # save to disk: a dry run still records what the run was pointed at (the clock and the
+        # stored dirs stay untouched -- see the TestStoredDirsGainTheirSlash tests)
+        self._write_config()
         # make dir shortcuts
         self.dir1name = self._shortcut_dir(self.dir1)
         self.dir2name = self._shortcut_dir(self.dir2)
+
+    def _write_config(self) -> None:
+        """Rewrite the rcfile atomically, as save_inventory does: a crash must not truncate it."""
+        folder = os.path.dirname(self.rcfile) or "."
+        handle, temp = tempfile.mkstemp(prefix="syncrec-", dir=folder)
+        with os.fdopen(handle, mode="w", encoding="utf-8") as configfile:
+            self.config.write(configfile)
+        os.replace(temp, self.rcfile)
 
     def _update_config(self) -> None:
         """."""
@@ -460,8 +488,7 @@ class Arguments:
     def finalize_rcfile(self) -> None:
         """Save start time into rcfile."""
         self.config[self.section]["starttime"] = self.newstarttime
-        with open(self.rcfile, mode="w", encoding="utf-8") as configfile:
-            self.config.write(configfile)
+        self._write_config()
 
 
 class Plan:
@@ -546,17 +573,14 @@ class Plan:
 
     def _files_list(self, srcdir: str) -> Tfiles:
         """Traverse directory and make set of its files."""
-        if isremote(srcdir):
-            pwd = ""
-            if self.args.pwdfile != "":
-                pwd = ' --password-file="' + self.args.pwdfile + '"'
-            cmd = "rsync" + pwd + " --recursive " + srcdir
-        else:  # local
-            cmd = "rsync --recursive " + srcdir
+        cmd: list[str] = ["rsync"]
+        if isremote(srcdir) and self.args.pwdfile != "":
+            cmd.append("--password-file=" + self.args.pwdfile)
+        cmd += ["--recursive", srcdir]
         try:
-            out = subprocess.check_output(cmd, shell=True)
+            out = subprocess.check_output(cmd)
         except subprocess.CalledProcessError as e:
-            print(f"error {e.returncode}: {cmd}\n{e.output}")
+            print(f"error {e.returncode}: {_cmd_line(cmd)}\n{e.output}")
             sys.exit(e.returncode)
         fileslist: Tfiles = {}
         escaped: list[str] = []
@@ -632,11 +656,11 @@ class Plan:
         head, sep, name = line.partition(" = ")
         if sep != " = " or name == "":
             problem = f"{self.args.invfile} {section} line {lineno}: no separator in {line!r}"
-            raise ValueError(problem)
+            raise InventoryError(problem)
         fields = head.split()
         if not self._is_stamp(fields):
             problem = f"{self.args.invfile} {section} line {lineno}: {line!r} not mtime size"
-            raise ValueError(problem)
+            raise InventoryError(problem)
         return name, (fields[0] + " " + fields[1], int(fields[2]))
 
     @staticmethod
@@ -913,9 +937,9 @@ class Plan:
         del2color = Fore.RED if len(self.delon2) > 0 else Fore.LIGHTBLACK_EX
         upd2color = Fore.YELLOW if len(self.updon2) > 0 else Fore.LIGHTBLACK_EX
         if self.args.verbose or len(self.movon1) > 0:
-            self._show_moved("in", mov1color, self.args.dir1name, self.movon1)
+            self._show_moved(mov1color, self.args.dir1name, self.movon1)
         if self.args.verbose or len(self.movon2) > 0:
-            self._show_moved("in", mov2color, self.args.dir2name, self.movon2)
+            self._show_moved(mov2color, self.args.dir2name, self.movon2)
         if self.args.verbose or len(self.updon1) > 0:
             self._show_out("update", "in", upd1color, self.args.dir1name, self.updon1)
         if self.args.verbose or len(self.updon2) > 0:
@@ -934,17 +958,17 @@ class Plan:
     def _show_out(self, msg: str, where: str, color: str, name: str, files: Tfiles) -> None:
         """Used for add,update,delete."""
         print(color, msg, end="")
-        print(color, f"{len(files)} files {where}", name)
+        print(color, f"{len(files)} {_plural(len(files))} {where}", name)
         print(Style.RESET_ALL, end="")
         for file in islice(files, self.args.nfiles):
             print(" ", file)
         if len(files) > self.args.nfiles:
             print("  ...")
 
-    def _show_moved(self, where: str, color: str, name: str, moves: Tmoves) -> None:
+    def _show_moved(self, color: str, name: str, moves: Tmoves) -> None:
         """A move is a pair, so it gets its own printer: the old name, then the new one."""
         print(color, "move", end="")
-        print(color, f"{len(moves)} files {where}", name)
+        print(color, f"{len(moves)} {_plural(len(moves))} in", name)
         print(Style.RESET_ALL, end="")
         for file_from in islice(moves, self.args.nfiles):
             file_to = moves[file_from]
@@ -963,7 +987,7 @@ class Plan:
 
         def fmt(msg: str, where: str, color: str, name: str, files: Twhat) -> str:
             out: str = color + msg + " "
-            out += color + f"{len(files)} files {where} "
+            out += color + f"{len(files)} {_plural(len(files))} {where} "
             out += name + Style.RESET_ALL
             return out
 
@@ -974,26 +998,24 @@ class Plan:
         self._try_rsync(Mode.MOV, msg, dir1, dir2, self.movon2, 2)
         #
         msg = fmt(" updating", "in", Fore.YELLOW, self.args.dir1name, self.updon1)
-        self._try_rsync(Mode.UPD, msg, dir2, dir1, self.updon1)
+        self._try_rsync(Mode.UPD, msg, dir2, dir1, self.updon1, 0)
         msg = fmt(" updating", "in", Fore.YELLOW, self.args.dir2name, self.updon2)
-        self._try_rsync(Mode.UPD, msg, dir1, dir2, self.updon2)
+        self._try_rsync(Mode.UPD, msg, dir1, dir2, self.updon2, 0)
         #
         msg = fmt(" adding", "to", Fore.GREEN, self.args.dir1name, self.addto1)
-        self._try_rsync(Mode.ADD, msg, dir2, dir1, self.addto1)
+        self._try_rsync(Mode.ADD, msg, dir2, dir1, self.addto1, 0)
         msg = fmt(" adding", "to", Fore.GREEN, self.args.dir2name, self.addto2)
-        self._try_rsync(Mode.ADD, msg, dir1, dir2, self.addto2)
+        self._try_rsync(Mode.ADD, msg, dir1, dir2, self.addto2, 0)
         #
         msg = fmt(" deleting", "from", Fore.RED, self.args.dir1name, self.delon1)
-        self._try_rsync(Mode.DEL, msg, dir2, dir1, self.delon1)
+        self._try_rsync(Mode.DEL, msg, dir2, dir1, self.delon1, 0)
         msg = fmt(" deleting", "from", Fore.RED, self.args.dir2name, self.delon2)
-        self._try_rsync(Mode.DEL, msg, dir1, dir2, self.delon2)
+        self._try_rsync(Mode.DEL, msg, dir1, dir2, self.delon2, 0)
 
-    def _try_rsync(
-        self, mode: Mode, msg: str, dir1: str, dir2: str, lst: Twhat, side: int = 0
-    ) -> None:
+    def _try_rsync(self, mode: Mode, msg: str, dir1: str, dir2: str, lst: Twhat, side: int) -> None:
         """One of Mode.ADD, Mode.UPD, Mode.DEL, Mode.MOV. dir1=From, dir2=To, lst=What."""
-        # ``side`` names the tree a MOVE pass must rename in; every other mode passes 0, because
-        # only a move can be reverted and only a revert needs to know whose lists to refill
+        # ``side`` names the tree a MOVE pass must rename in (0 = not a move, so nothing reachable
+        # here can be reverted): only a move can be undone, and an undo needs the right side
         if len(lst) == 0:
             return
         if not self.args.stepinto:  # run without confirmations
@@ -1004,7 +1026,7 @@ class Plan:
                 pass  # repeat
 
     def _step_into_dirs(
-        self, mode: Mode, msg: str, dir1: str, dir2: str, lst: Twhat, side: int = 0
+        self, mode: Mode, msg: str, dir1: str, dir2: str, lst: Twhat, side: int
     ) -> bool:
         """One of Mode.ADD, Mode.UPD, Mode.DEL, Mode.MOV. dir1=From, dir2=To, lst=What."""
 
@@ -1069,7 +1091,7 @@ class Plan:
                 for file in lst:
                     print(" ", file)
             case "s":  # step into, work with individual files
-                self._step_into_files(mode, dir1, dir2, lst, mdo(), ttime, side)
+                self._step_into_files(mode, msg, dir1, dir2, lst, mdo(), ttime, side)
                 # end of for loop
                 return False
             case "r":  # revert: this was not a move -- hand both names back to the other passes
@@ -1093,17 +1115,22 @@ class Plan:
                 print("  os.utime(" + fname + ") at", ttime)
             else:
                 tti = int(ttime.timestamp())
-                os.utime(fname, (tti, tti))
+                try:
+                    os.utime(fname, (tti, tti))
+                except FileNotFoundError:
+                    # the plan is lying about this one: the copy stays as it is, the run goes on
+                    self._warn_untrusted([file], "name(s) not found to touch", dir2)
 
     def _step_into_files(
         self,
         mode: Mode,
+        msg: str,
         dir1: str,
         dir2: str,
         lst: Twhat,
         mdo_s: str,
         ttime: datetime,
-        side: int = 0,
+        side: int,
     ) -> None:
         """One of Mode.ADD, Mode.UPD, Mode.DEL, Mode.MOV. dir1=From, dir2=To, lst=What."""
         for file in sorted(lst):  # sorted: a MOVE pass deletes from lst while this loop runs
@@ -1128,13 +1155,7 @@ class Plan:
                         self._execute_rsync(Mode.UPD, dir2, dir1, lst2)
                 case "c":  # touch+copy instead delete
                     if (self.args.touch) and (not isremote(dir2)):
-                        # touch
-                        fname = os.path.expanduser(dir2 + file)
-                        if self.args.dryrun:
-                            print("  os.utime(" + fname + ",", ttime)
-                        else:
-                            tti = int(ttime.timestamp())
-                            os.utime(fname, (tti, tti))
+                        self._local_touch(msg, lst2, dir2, ttime)
                     # copy
                     self._execute_rsync(Mode.ADD, dir2, dir1, lst2)
                 case "q":
@@ -1197,7 +1218,7 @@ class Plan:
             dirs_to_check.add(os.path.dirname(old))  # the folder the file came from
         self._warn_untrusted(missing, "name(s) not found for moving", tree)
         self._warn_untrusted(blocked, "name(s) that could not be moved", tree)
-        self._remove_empty_dirs(dirs_to_check)  # emptied folders, or they linger forever
+        self._remove_empty_dirs(dirs_to_check, tree)  # emptied folders, or they linger forever
 
     def _execute_remote_moves(self, tree: str, lst: Tmoves, peer: str) -> None:
         """Copy every new name onto the remote tree, then delete every old name on it."""
@@ -1226,7 +1247,7 @@ class Plan:
             self._warn_untrusted(lost, "new name(s) that did not arrive, old names stay", tree)
         return {file_from: file_to for file_from, file_to in pairs.items() if file_to in arrived}
 
-    def _remove_empty_dirs(self, dirs_to_check: set[str]) -> None:
+    def _remove_empty_dirs(self, dirs_to_check: set[str], root: str) -> None:
         # do not crawl up
         def remove_dir(dir_name: str) -> None:
             try:
@@ -1236,9 +1257,11 @@ class Plan:
                 print(f"Warning: Failed to remove {dir_name}: {e}")
 
         for dir_name in dirs_to_check:
-            for root, dirs, _ in os.walk(dir_name, topdown=False):
+            if os.path.abspath(dir_name) == os.path.abspath(root):
+                continue  # the synced folder itself is not ours to remove
+            for sub_root, dirs, _ in os.walk(dir_name, topdown=False):
                 for d in dirs:
-                    remove_dir(os.path.join(root, d))
+                    remove_dir(os.path.join(sub_root, d))
             remove_dir(dir_name)
 
     def _warn_untrusted(self, names: list[str], why: str, where: str) -> None:
@@ -1263,22 +1286,23 @@ class Plan:
             os.write(tempf[0], (fn + "\n").encode("utf-8", "surrogateescape"))
         os.close(tempf[0])
         #
-        options: str = " --quiet" if not self.args.dryrun else " --verbose --dry-run"
+        options: list[str] = ["--quiet"] if not self.args.dryrun else ["--verbose", "--dry-run"]
         match mode:
             case Mode.ADD | Mode.UPD:  # add or update
-                options += " --recursive --links --times"  # --links must stay
+                options += ["--recursive", "--links", "--times"]  # --links must stay
             case Mode.DEL:  # delete
-                options += " --delete-missing-args"
-        options += ' --files-from="' + tempf[1] + '"'
+                options.append("--delete-missing-args")
+        options.append("--files-from=" + tempf[1])
         if self.args.pwdfile != "" and (isremote(dir1) or isremote(dir2)):
-            options += ' --password-file="' + self.args.pwdfile + '"'
+            options.append("--password-file=" + self.args.pwdfile)
         #
-        cmd = "rsync" + options + " " + dir1 + " " + dir2
+        # a list, never a shell string: the folder names are data and may hold spaces, ; or $(..)
+        cmd: list[str] = ["rsync", *options, dir1, dir2]
         if self.args.dryrun:  # deliberately list all files from tmp file
             print(" ", "tmp file =", tempf[1])
             for fname in lst:
                 print("   ", fname)
-            print(" ", "delete locally" if local_deletion else cmd)
+            print(" ", "delete locally" if local_deletion else _cmd_line(cmd))
         # execution
         success = False
         if local_deletion:
@@ -1300,12 +1324,12 @@ class Plan:
                 dirs_to_check.add(os.path.dirname(dname))  # one level up
             self._warn_untrusted(missing, "name(s) not found for deletion", dir2)
             self._warn_untrusted(stillthere, "name(s) still present after deletion", dir2)
-            # remove empty folders
-            self._remove_empty_dirs(dirs_to_check)
+            # remove empty folders, but never the synced folder itself
+            self._remove_empty_dirs(dirs_to_check, dir2)
             success = True
         else:
             # remote command, use rsync
-            result = subprocess.run(cmd, check=False, shell=True, text=True, capture_output=True)
+            result = subprocess.run(cmd, check=False, text=True, capture_output=True)
             success = result.returncode in (0, 24)
         #
         if success:
@@ -1314,10 +1338,11 @@ class Plan:
             os.remove(tempf[1])
         else:
             print("error." if local_deletion else result.stderr, end="")
+            self.args.transfer_failed = True  # the plan promised bytes it did not deliver
             if dialog("=delete tmp file?", "yes,no") == "y":
                 os.remove(tempf[1])
-                err_msg = f"{cmd} raised error {1 if local_deletion else result.returncode}"
-                raise RuntimeError(err_msg)
+            err_msg = f"{_cmd_line(cmd)} raised error {1 if local_deletion else result.returncode}"
+            raise RuntimeError(err_msg)
 
 
 def _iscolors() -> bool:
@@ -1330,17 +1355,22 @@ def _iscolors() -> bool:
 
 
 def _diff(tmd: timedelta) -> str:
-    """Cut microseconds, and starting 0."""
+    """A duration as the run prints it: microseconds cut, leading zero hours cut, unit named.
+
+    The two printed durations are not the same measurement -- ``=ready`` is the plan (two listings
+    and a comparison with the memories), ``=done`` is the work -- so the ``s`` carries the only thing
+    the number cannot say about itself. Past an hour the clock stays whole: ``1:02:03.500s``.
+    """
     out = str(tmd)[:-3]
-    if out[:6] == "0:00:0":
-        return out[6:]
-    if out[:5] == "0:00:":
-        return out[5:]
-    if out[:3] == "0:0":
-        return out[3:]
-    if out[:2] == "0:":
-        return out[2:]
-    return out
+    for zeros in ("0:00:0", "0:00:", "0:0", "0:"):  # longest first: the first match wins
+        if out.startswith(zeros):
+            return out[len(zeros) :] + "s"
+    return out + "s"
+
+
+def _plural(count: int) -> str:
+    """One file, two files: a count a person reads agrees with its noun."""
+    return "file" if count == 1 else "files"
 
 
 def _save_state(args: Arguments, plan: Plan) -> None:
@@ -1372,7 +1402,11 @@ def main() -> None:  # too complex
     args.update_rcfile()
     print(f"=plan[{args.section}]")
     plan = Plan(args)
-    plan.prepare()
+    try:
+        plan.prepare()
+    except InventoryError as err:  # a memory line nobody wrote: name it, no traceback for the user
+        print("error:", err)
+        sys.exit(7)
     plan.show()
     total_files = (
         len(plan.movon1)
@@ -1385,7 +1419,7 @@ def main() -> None:  # too complex
         + len(plan.delon2)
     )
     msg = Style.BRIGHT + "=dry run" + Style.NORMAL + "\n" if args.dryrun else ""
-    msg += f"=rdy {_diff(datetime.now() - args.startworktime)}, {total_files!s} files"
+    msg += f"=ready {_diff(datetime.now() - args.startworktime)}, {total_files!s} {_plural(total_files)}"
     if total_files == 0:
         if args.dryrun:
             print(msg)
@@ -1414,8 +1448,14 @@ def main() -> None:  # too complex
             case "s":
                 args.stepinto = True  # step by step
     args.startworktime = datetime.now()
-    plan.realize()
-    if not args.dryrun:
+    try:
+        plan.realize()
+    except RuntimeError as err:  # a pass that failed says why in one line, not in a traceback
+        print("error:", err)
+        sys.exit(9)
+    if not args.dryrun and not args.transfer_failed:
+        # a run that failed to transfer leaves the memory and the start time untouched, so the next
+        # run still sees the files it never delivered as new and copies them instead of deleting
         _save_state(args, plan)
     _print_done(args)
 

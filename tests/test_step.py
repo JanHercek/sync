@@ -217,7 +217,8 @@ class TestStepAddPass(SyncCase):
         res = self._step(
             "y\n",
             script=self.mutant(
-                'options += " --recursive --links --times"', 'options += " --recursive --links"'
+                'options += ["--recursive", "--links", "--times"]',
+                'options += ["--recursive", "--links"]',
             ),
         )
         got = os.path.join(self.d1, "n/new.txt")

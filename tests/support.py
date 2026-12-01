@@ -37,7 +37,7 @@ START = "2025-01-01 00:00:00"  # the rcfile's "last sync"
 PINNED_INVENTORY = object()  # run_sync's default: hand the program an inventory inside the case dir
 PINNED_RCFILE = object()  # run_sync's default: -r the rcfile inside the case dir
 
-_HEADER = re.compile(r"^\s+(add|update|delete|move) (\d+) files (to|in|from) (\S+)\s*$")
+_HEADER = re.compile(r"^\s+(add|update|delete|move) (\d+) files? (to|in|from) (\S+)\s*$")
 
 
 def _epoch(text: str) -> float:
