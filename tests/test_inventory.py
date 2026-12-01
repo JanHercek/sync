@@ -93,7 +93,7 @@ INV_FROM_MEMORY = (
     "listx = self._load_inventory(dirx, subtree_path)",
 )
 INV_DROPS_PREAMBLE = ('text = "".join(entry + "\\n" for entry in preamble) + text', 'text = ""')
-INV_NO_PROVENANCE_CHECK = ("if seen and saved != subtree_path:", "if False:")
+INV_NO_PROVENANCE_CHECK = ("if seen and not _same_tree(saved, subtree_path):", "if False:")
 
 
 class InvArgs:
@@ -762,15 +762,94 @@ class TestInventoryThroughTheProgram(SyncCase):
         self.assertTrue(res.has("warning"), res.out)
         self.assertIn("/old/mount/asset/", res.out)
         self.assertIn(".default.dir1", res.out)
+        # the margin is part of the frame: one space for a line of its own, two for a line that
+        # belongs to the one above -- the indent every other plan line keeps
+        self.assertIn("\n warning:", res.out, f"a warning is a plan line:\n{res.out}")
+        self.assertIn(
+            "\n  read as empty:", res.out, f"the reason belongs to the warning:\n{res.out}"
+        )
         self.assertEqual(
             ["a/new.txt", "b/new.txt"],
             self.files(1),
             f"the sync must still be done, on no memory instead of a wrong one\n{res.out}",
         )
 
-    def remember_as(self, path, dirx):
-        """Rewrite one section's provenance line, as moving a mount or editing the file would."""
-        was = "# dir = " + (self.d1 if dirx == "dir1" else self.d2) + "/"
+    def test_a_tree_typed_with_a_tilde_keeps_the_memory_of_it(self):
+        """`dir1 = ~/asset/` in the rcfile, and `# dir = /home/jan/asset/` in the memory 8.3.0 wrote
+        there. `~` is one way of typing one folder, not a second folder: the run that expanded it for
+        `rsync` was left holding no memory of the tree it had just listed, and a side with no memory
+        is a side whose lost files are copied back instead of deleted.
+        """
+        home = self.fake_home()
+        tree = os.path.join(home, "asset")
+        os.makedirs(tree)
+        for name in ("keep.txt", "other.txt"):  # both sides hold both, older than the clock
+            for side in (1, 2):
+                self.add(side, name, b"content", when=OLD)
+            os.rename(os.path.join(self.d1, name), os.path.join(tree, name))
+        self.write_rc()
+        typed = self.rc_text().replace("dir1 = " + self.d1 + "/", "dir1 = ~/asset/")
+        self.assertNotEqual(self.rc_text(), typed, "the rcfile must really hold the typed spelling")
+        with open(self.rc_path, "w", encoding="utf-8") as handle:
+            handle.write(typed)
+        first = self.run_sync(dryrun=False, home=home, dirs=False, answers="r\ny\n")
+        self.assertEqual(0, first.rc, first.out)
+        self.assertIn(
+            "dir1 = ~/asset/", self.rc_text(), f"the file keeps what was typed:\n{first.out}"
+        )
+        self.remember_as(tree + "/", "dir1", of="~/asset")  # what 8.3.0 saved: the expanded path
+        os.remove(os.path.join(tree, "keep.txt"))  # dir1 lost one, dir2 remembers it
+        os.remove(os.path.join(self.d2, "other.txt"))  # dir2 lost one, dir1 remembers it
+        res = self.run_sync(home=home, dirs=False, answers="r\n")
+        self.assertEqual(0, res.rc, res.out)
+        self.assertEqual([], res.warnings(), f"one tree, two spellings, no warning:\n{res.out}")
+        self.assertEqual(["keep.txt"], res.names("delete", 2), res.out)
+        # the other block cannot be looked up by side: the harness knows the two case dirs, and this
+        # one answers to the name the user typed -- which is the point, so it is read as text
+        self.assertIn(
+            " delete 1 file from ~/asset/\n  other.txt\n",
+            res.out,
+            f"the plan prints the name the user gave:\n{res.out}",
+        )
+        self.assertNotIn(
+            "add 1 file",
+            res.out,
+            f"a discarded memory copies a lost file back instead of deleting it:\n{res.out}",
+        )
+
+    def test_a_tree_is_known_by_where_it_leads_and_not_by_how_it_was_typed(self):
+        """The rule that warning stands on, measured at the rule itself."""
+        same_tree = load_sync()._same_tree
+        home = self.fake_home()
+        real = os.path.join(home, "asset")
+        os.makedirs(real)
+        through_a_link = os.path.join(self.case, "current")
+        os.symlink(real, through_a_link)
+        with mock.patch.dict(os.environ, {"HOME": home}):
+            self.assertTrue(same_tree("~/asset/", real + "/"), "the rcfile keeps the typed name")
+            self.assertTrue(same_tree(real + "/", real + "/"), "the same tree, one spelling")
+            self.assertTrue(same_tree(real, real + "/"), "a trailing slash is not a second tree")
+            self.assertTrue(same_tree(through_a_link + "/", real + "/"), "a mount reached by name")
+        self.assertFalse(
+            same_tree(None, real + "/"), "a section naming no tree is believed by none"
+        )
+        self.assertFalse(same_tree(home + "/other/", real + "/"), "a different folder is different")
+        self.assertTrue(same_tree("nasbox::asset/", "nasbox::asset/"), "a peer is its own spec")
+        self.assertFalse(same_tree("nasbox::asset/", "nasbox::other/"), "and that name is its own")
+
+    def rc_text(self) -> str:
+        """The rcfile as it stands on disk."""
+        with open(self.rc_path, encoding="utf-8") as handle:
+            return handle.read()
+
+    def remember_as(self, path, dirx, of=None):
+        """Rewrite one section's provenance line, as moving a mount or editing the file would.
+
+        ``of`` names the tree whose section is meant, when it is not one of the two case dirs.
+        """
+        was = (
+            "# dir = " + (of if of is not None else (self.d1 if dirx == "dir1" else self.d2)) + "/"
+        )
         text = self.inv_text()  # read before open("w"): the truncate happens at the open itself
         edited = text.replace(was, "# dir = " + path)
         if edited == text:

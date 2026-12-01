@@ -1207,7 +1207,16 @@ class TestShowSpeaksMoves(MoveCase):
                 "class Fore:\n"
                 + "".join(
                     f"    {n} = '\\033[{n}m'\n"
-                    for n in ("RED", "GREEN", "BLUE", "YELLOW", "CYAN", "LIGHTBLACK_EX", "RESET")
+                    for n in (
+                        "RED",
+                        "GREEN",
+                        "BLUE",
+                        "YELLOW",
+                        "WHITE",
+                        "CYAN",
+                        "LIGHTBLACK_EX",
+                        "RESET",
+                    )
                 )
                 + "\n\nclass Style:\n"
                 + "".join(f"    {n} = '\\033[{n}m'\n" for n in ("BRIGHT", "NORMAL", "RESET_ALL"))
@@ -1544,7 +1553,16 @@ class TestTheChecksBite(MoveCase):
                 "class Fore:\n"
                 + "".join(
                     f"    {n} = '\\033[{n}m'\n"
-                    for n in ("RED", "GREEN", "BLUE", "YELLOW", "CYAN", "LIGHTBLACK_EX", "RESET")
+                    for n in (
+                        "RED",
+                        "GREEN",
+                        "BLUE",
+                        "YELLOW",
+                        "WHITE",
+                        "CYAN",
+                        "LIGHTBLACK_EX",
+                        "RESET",
+                    )
                 )
                 + "\n\nclass Style:\n"
                 + "".join(f"    {n} = '\\033[{n}m'\n" for n in ("BRIGHT", "NORMAL", "RESET_ALL"))

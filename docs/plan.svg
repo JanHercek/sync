@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="389" height="313" viewBox="0 0 389 313">
+  <title>The plan of sync.py on a terminal: a move, two updates, an add, a delete, then the prompt</title>
+  <rect x="0" y="0" width="389" height="313" fill="#1d1f21"/>
+  <text x="14.0" y="28.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14.0" xml:space="preserve"><tspan fill="#d0cfcc">sync.py:8.3.1&#160;python:3.14.4&#160;rsync:3.4.1pv32</tspan></text>
+  <text x="14.0" y="47.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14.0" xml:space="preserve"><tspan fill="#d0cfcc">=plan[myp]</tspan></text>
+  <text x="14.0" y="66.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14.0" xml:space="preserve"><tspan fill="#2aa1b3">&#160;move</tspan><tspan fill="#2aa1b3">&#160;1&#160;file&#160;in&#160;~/project/</tspan></text>
+  <text x="14.0" y="85.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14.0" xml:space="preserve"><tspan fill="#d0cfcc">&#160;from:&#160;docs/note.txt</tspan></text>
+  <text x="14.0" y="104.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14.0" xml:space="preserve"><tspan fill="#d0cfcc">&#160;&#160;&#160;to:&#160;docs/renamed.txt</tspan></text>
+  <text x="14.0" y="123.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14.0" xml:space="preserve"><tspan fill="#a2734c">&#160;update</tspan><tspan fill="#a2734c">&#160;1&#160;file&#160;in&#160;~/project/</tspan></text>
+  <text x="14.0" y="142.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14.0" xml:space="preserve"><tspan fill="#d0cfcc">&#160;&#160;*&#160;edit.txt</tspan></text>
+  <text x="14.0" y="161.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14.0" xml:space="preserve"><tspan fill="#a2734c">&#160;update</tspan><tspan fill="#a2734c">&#160;1&#160;file&#160;in&#160;~/nas/project/</tspan></text>
+  <text x="14.0" y="180.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14.0" xml:space="preserve"><tspan fill="#d0cfcc">&#160;&#160;keep.txt</tspan></text>
+  <text x="14.0" y="199.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14.0" xml:space="preserve"><tspan fill="#26a269">&#160;add</tspan><tspan fill="#26a269">&#160;1&#160;file&#160;to&#160;~/nas/project/</tspan></text>
+  <text x="14.0" y="218.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14.0" xml:space="preserve"><tspan fill="#d0cfcc">&#160;&#160;fresh.txt</tspan></text>
+  <text x="14.0" y="237.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14.0" xml:space="preserve"><tspan fill="#c01c28">&#160;delete</tspan><tspan fill="#c01c28">&#160;1&#160;file&#160;from&#160;~/project/</tspan></text>
+  <text x="14.0" y="256.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14.0" xml:space="preserve"><tspan fill="#d0cfcc">&#160;&#160;docs/gone.txt</tspan></text>
+  <text x="14.0" y="275.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14.0" xml:space="preserve"><tspan fill="#d0cfcc" font-weight="bold">=dry&#160;run</tspan></text>
+  <text x="14.0" y="294.0" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14.0" xml:space="preserve"><tspan fill="#d0cfcc">=ready&#160;0.091s,&#160;5&#160;files&#160;(run,step,quit)</tspan></text>
+</svg>

@@ -23,7 +23,7 @@ Copy `sync.py` anywhere.
 
 ```console
 $ ./sync.py -V
-=sync.py:8.3.0 python:3.14.4 rsync:3.4.1pv32
+=sync.py:8.3.1 python:3.14.4 rsync:3.4.1pv32
 ```
 
 ## Quick start
@@ -33,7 +33,7 @@ same, in prose, with what each flag costs.
 
 ```console
 $ ./sync.py -s myp ~/project/ ~/nas/project/
-sync.py:8.3.0 python:3.14.4 rsync:3.4.1pv32
+sync.py:8.3.1 python:3.14.4 rsync:3.4.1pv32
 =plan[myp]
 =ready 0.101s, 0 files
  first run: update inventory? (yes,no)  saving inventories..
@@ -49,7 +49,7 @@ is what makes it the way to ask "are we in sync?". Later, the section name is en
 
 ```console
 $ ./sync.py -s myp
-sync.py:8.3.0 python:3.14.4 rsync:3.4.1pv32
+sync.py:8.3.1 python:3.14.4 rsync:3.4.1pv32
 =plan[myp]
 =ready 0.107s, 0 files
 done
@@ -83,15 +83,15 @@ the seconds on `=done` are the work. A run that did no work greps differently: i
 
 ```console
 $ ./sync.py -d -s myp
-sync.py:8.3.0 python:3.14.4 rsync:3.4.1pv32
+sync.py:8.3.1 python:3.14.4 rsync:3.4.1pv32
 =plan[myp]
  move 1 file in ~/project/
  from: docs/note.txt
    to: docs/renamed.txt
  update 1 file in ~/project/
-  * keep.txt
+  * edit.txt
  update 1 file in ~/nas/project/
-  edit.txt
+  keep.txt
  add 1 file to ~/nas/project/
   fresh.txt
  delete 1 file from ~/project/
@@ -100,7 +100,15 @@ sync.py:8.3.0 python:3.14.4 rsync:3.4.1pv32
 =ready 0.108s, 5 files (run,step,quit)
 ```
 
-(Paths shortened; what is checked is the plan itself, not the path text.)
+The same run on a terminal, in the colors `colorama` gives it (`-c` prints none): the two updates are
+yellow, the add green, the delete red, the move cyan, and the `*` on `edit.txt` is the one the program
+cannot decide alone. Both the picture and the block above come out of one run of
+`python3 docs/make-samples.py`.
+
+![The plan above on a dark terminal: a move, two updates, an add, a delete, then the prompt](docs/plan.svg)
+
+(The folders print as the rcfile holds them, `~/project/` and `~/nas/project/`; what is worth reading
+here is the plan itself, not the path text.)
 
 Three shapes are recognized: a **folder** renamed, a plain `mv old new` witnessed by both memories,
 and a file renamed inside its own folder, where the size is the evidence. A rename that changed the
@@ -139,13 +147,13 @@ anything is written.
 | file | what lives there |
 |---|---|
 | `~/.syncpy.cfg` (`-r` name, `-s` section) | one `[section]` per project: `dir1`, `dir2`, `pwdfile`, `invfile`, `starttime`. Written after a run that did work, which is why later runs need only `-s name`. |
-| `~/.syncpy.lst` (`-i`) | the memory: one section per side (`<section>.dir1`, `<section>.dir2`), one `mtime size = name` line per file, each opened by a `# dir = <tree>` line naming the tree it describes. |
+| `~/.syncpy.lst` (`-i`) | the memory: one section per side (`<section>.dir1`, `<section>.dir2`), one `mtime size = name` line per file, each opened by a `# dir = <tree>` line naming the tree it describes, by where it leads rather than by how it was typed: `~/asset/` and `/home/you/asset/` are one tree. |
 
-A section whose `# dir =` claim does not match the tree being read is believed as **nothing**, and said
-aloud: memory of somebody else's files must not become a delete. Anything in those files the program
-did not write — another project's section, a comment, a banner from before there were sections — is
-copied through a save untouched. A save is `mkstemp` plus `os.replace`, so a crash leaves the previous
-memory intact and its own temp file behind.
+A section whose `# dir =` claim names some *other* tree is believed as **nothing**, and said aloud
+(bold white, one space, like every warning): memory of somebody else's files must not become a
+delete. Anything in those files the program did not write — another project's section, a comment, a
+banner from before there were sections — is copied through a save untouched. A save is `mkstemp`
+plus `os.replace`, so a crash leaves the previous memory intact and its own temp file behind.
 
 ## Flags
 
@@ -163,7 +171,7 @@ deleted · `-c` no colors · `-V` versions.
 
   ```console
   $ ./sync.py -d -s myp
-  sync.py:8.3.0 python:3.14.4 rsync:3.4.1pv32
+  sync.py:8.3.1 python:3.14.4 rsync:3.4.1pv32
   =plan[myp]
    delete 1 file from ~/project/
     docs/note.txt
@@ -202,7 +210,7 @@ files: first real run
 
 ```console
 $ python3 -B -m unittest discover -s tests -t .
-Ran 307 tests in 72.146s
+Ran 309 tests in 72.421s
 
 OK
 $ ruff check .
@@ -230,5 +238,6 @@ modified `sync.py` offered as a service is still offered to the people who use i
 | `sync.py` | the whole program in one file. For daily usage you need nothing else in this repository |
 | `LICENSE` | AGPL-3.0, the canonical text |
 | `tests/` | `support.py` (fixtures, runner, mutant helper) and `test_plan`, `test_guards`, `test_safety`, `test_step`, `test_rcfile`, `test_inventory`, `test_moves`, `test_transport` |
+| `docs/` | `make-samples.py` writes `plan.svg`, the picture above, by running the program on a throwaway pair of trees |
 | `ruff.toml` | the two lint settings above |
 | `tmp/` | the suite's scratch — `tmp/case-*`, created and removed by the tests; not in the repository, and `sync.py` never writes there |

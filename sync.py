@@ -21,7 +21,7 @@ from configparser import Error as ConfigError
 from datetime import datetime, timedelta
 from itertools import islice
 
-VERSION = "8.3.0"
+VERSION = "8.3.1"
 MIN_PYTHON = (3, 10)  # The oldest interpreter this program is expected to run on.
 # It is set by the file's own syntax (match, Twhat)
 #
@@ -65,6 +65,7 @@ class Fore:
     BLUE: str = ""
     CYAN: str = ""
     YELLOW: str = ""
+    WHITE: str = ""
     LIGHTBLACK_EX: str = ""
     RESET: str = ""
 
@@ -88,6 +89,7 @@ def colors_initialize() -> None:
         Fore.BLUE = colorama.Fore.BLUE
         Fore.CYAN = colorama.Fore.CYAN
         Fore.YELLOW = colorama.Fore.YELLOW
+        Fore.WHITE = colorama.Fore.WHITE
         Fore.LIGHTBLACK_EX = colorama.Fore.LIGHTBLACK_EX
         Fore.RESET = colorama.Fore.RESET
         Style.BRIGHT = colorama.Style.BRIGHT
@@ -118,18 +120,32 @@ def dialog(msg: str, response: str) -> str:
 
 
 def isremote(sdir: str) -> bool:
-    """A remote spec carries a host in front of the path: rsync://, host::mod, user@host:path.
+    """A remote spec carries a host in front of the path: rsync://, host::mod, user@host:path."""
+    head = sdir.split("/")[0]  # the host is what stands before the first '/'
+    return ":" in head and len(head.split(":")[0]) > 1  # one letter before ':' is a drive
 
-    The host is what sits before the first '/', so a local path holding a colon later on stays
-    local -- and so does a Windows drive, whose "host" would be the single letter C.
-    """
-    head = sdir.split("/")[0]
-    return ":" in head and len(head.split(":")[0]) > 1
+
+def _local_path(spec: str) -> str:
+    """A folder as the machine sees it: rsync gets argv, so no shell is left to expand '~'."""
+    return spec if isremote(spec) else os.path.expanduser(spec)
 
 
 def _cmd_line(cmd: list[str]) -> str:
     """An argv list as one line, for the few places that print a command."""
     return " ".join(cmd)
+
+
+def _same_tree(remembered: str | None, subtree_path: str) -> bool:
+    """Whether a section remembers this tree; '~', a symlink and a slash are spellings of one."""
+    if remembered is None:
+        return False
+    if isremote(remembered) or isremote(subtree_path):
+        return remembered == subtree_path  # a peer is named by its spec, not by a path
+
+    def spelling(spec: str) -> str:
+        return os.path.realpath(os.path.expanduser(spec))
+
+    return spelling(remembered) == spelling(subtree_path)
 
 
 def python_floor() -> str:
@@ -353,8 +369,7 @@ class Arguments:
         sys.exit(errno)
 
     def _setup_dir(self, name: str) -> str:
-        """Dir name check, '~' expansion (rsync gets argv, not a shell) and the trailing slash."""
-        name = os.path.expanduser(name)
+        """Dir name check and the trailing slash; the name is kept exactly as typed."""
         if name[-1] != "/":
             name += "/"
         return name
@@ -529,9 +544,7 @@ class Plan:
         self.updon2 = self._updation_list(self.list1, self.list2, self.addto2 | self.delon2)
         self.movon1 = self._moves_for_side(1)
         self.movon2 = self._moves_for_side(2)
-        # after the move passes on purpose: a pair they refused must still be sitting in the delete
-        # list where the user answers copy or no, and no new name may reach them as a move
-        # destination that size alone connects -- that pass carries no stamp and no witness
+        # after the moves on purpose: a pair they refused stays a delete for the user to answer
         self._reclassify_denied_deletions()
         # sorted once, here: the plan the user reads is the plan the run performs, so show(), step
         # mode and the --files-from file must all agree on one order, stable across runs
@@ -576,7 +589,7 @@ class Plan:
         cmd: list[str] = ["rsync"]
         if isremote(srcdir) and self.args.pwdfile != "":
             cmd.append("--password-file=" + self.args.pwdfile)
-        cmd += ["--recursive", srcdir]
+        cmd += ["--recursive", _local_path(srcdir)]
         try:
             out = subprocess.check_output(cmd)
         except subprocess.CalledProcessError as e:
@@ -640,14 +653,15 @@ class Plan:
                     continue
                 name, stamp = self._inventory_entry(text, mine, lineno)
                 out[name] = stamp
-        if seen and saved != subtree_path:
+        if seen and not _same_tree(saved, subtree_path):
             remembered = "nothing" if saved is None else repr(saved)
             print(
-                Fore.YELLOW,
+                Style.BRIGHT + Fore.WHITE,  # a warning is not a plan line: it is about one
                 f" warning: {mine} remembers {remembered}, not {subtree_path!r}",
                 Style.RESET_ALL,
+                sep="",  # the margin is one space, as on every other line of the frame
             )
-            print("    read as empty: the tree does not match the memory of it")
+            print("  read as empty: the tree does not match the memory of it")
             return {}
         return out
 
@@ -1257,7 +1271,7 @@ class Plan:
                 print(f"Warning: Failed to remove {dir_name}: {e}")
 
         for dir_name in dirs_to_check:
-            if os.path.abspath(dir_name) == os.path.abspath(root):
+            if _same_tree(dir_name, root):
                 continue  # the synced folder itself is not ours to remove
             for sub_root, dirs, _ in os.walk(dir_name, topdown=False):
                 for d in dirs:
@@ -1268,11 +1282,16 @@ class Plan:
         """A plan that names a file which is not there must say so, not stay silent."""
         if not names:
             return
-        print(Fore.YELLOW, f" warning: {len(names)} {why} in {where}", Style.RESET_ALL)
+        print(
+            Style.BRIGHT + Fore.WHITE,
+            f" warning: {len(names)} {why} in {where}",
+            Style.RESET_ALL,
+            sep="",
+        )
         for name in islice(names, self.args.nfiles):
-            print("   ", name)
+            print("  " + name)
         if len(names) > self.args.nfiles:
-            print("    ...")
+            print("  ...")
 
     def _execute_rsync(self, mode: Mode, dir1: str, dir2: str, lst: Twhat) -> None:
         """Execute rsync."""
@@ -1297,7 +1316,7 @@ class Plan:
             options.append("--password-file=" + self.args.pwdfile)
         #
         # a list, never a shell string: the folder names are data and may hold spaces, ; or $(..)
-        cmd: list[str] = ["rsync", *options, dir1, dir2]
+        cmd: list[str] = ["rsync", *options, _local_path(dir1), _local_path(dir2)]
         if self.args.dryrun:  # deliberately list all files from tmp file
             print(" ", "tmp file =", tempf[1])
             for fname in lst:
@@ -1355,12 +1374,7 @@ def _iscolors() -> bool:
 
 
 def _diff(tmd: timedelta) -> str:
-    """A duration as the run prints it: microseconds cut, leading zero hours cut, unit named.
-
-    The two printed durations are not the same measurement -- ``=ready`` is the plan (two listings
-    and a comparison with the memories), ``=done`` is the work -- so the ``s`` carries the only thing
-    the number cannot say about itself. Past an hour the clock stays whole: ``1:02:03.500s``.
-    """
+    """A duration for the frame, unit named: '=ready 0.108s', '=done 1:02:03.500s'."""
     out = str(tmd)[:-3]
     for zeros in ("0:00:0", "0:00:", "0:0", "0:"):  # longest first: the first match wins
         if out.startswith(zeros):
@@ -1369,7 +1383,7 @@ def _diff(tmd: timedelta) -> str:
 
 
 def _plural(count: int) -> str:
-    """One file, two files: a count a person reads agrees with its noun."""
+    """The noun for a count the user reads: 1 file, 2 files."""
     return "file" if count == 1 else "files"
 
 
@@ -1425,9 +1439,7 @@ def main() -> None:  # too complex
             print(msg)
             _print_done(args)
             sys.exit()
-        # an idle run says done and leaves. Only a run holding no memory is asked, because the
-        # memory is what makes a rename a move and this is the one run that can get one; -u answers
-        # for the user, and `or` short-circuits before the dialog is reached -- no keyboard needed.
+        # an idle run says done and leaves; only a run with no memory is asked, -u answers for it
         print(msg)
         no_memory = not plan.inventory1 and not plan.inventory2
         if args.updateinventory or (
